@@ -14,22 +14,16 @@ import git4idea.GitVcs;
 import git4idea.commands.GitBinaryHandler;
 import git4idea.commands.GitCommand;
 
-import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
 
 @Service(Service.Level.PROJECT)
 public final class GitChangesService {
-    record Snapshot(List<String> paths, String message) {
-        Snapshot {
-            paths = List.copyOf(paths);
-        }
-    }
-
     private final Project project;
-    private Snapshot snapshot = new Snapshot(List.of(), "Consultando cambios de Git…");
+    private GitChangesSnapshot snapshot = new GitChangesSnapshot(List.of(), "Consultando cambios de Git…");
     private ToolWindow window;
-    private Consumer<Snapshot> renderPanel;
+    private Consumer<GitChangesSnapshot> renderPanel;
 
     public GitChangesService(Project project) {
         this.project = project;
@@ -38,14 +32,14 @@ public final class GitChangesService {
     void bind(ToolWindow toolWindow) {
         window = toolWindow;
         window.setStripeTitleProvider(() -> {
-            int count = snapshot.paths().size();
+            int count = snapshot.rows().size();
             return count == 0 ? "Cambios de Git" : "Cambios de Git (" + count + ")";
         });
         project.getMessageBus().connect().subscribe(ProjectLevelVcsManager.VCS_CONFIGURATION_CHANGED, this::refresh);
         refresh();
     }
 
-    void show(Consumer<Snapshot> render) {
+    void show(Consumer<GitChangesSnapshot> render) {
         renderPanel = render;
         render.accept(snapshot);
     }
@@ -61,22 +55,19 @@ public final class GitChangesService {
         });
     }
 
-    private Snapshot load() {
-        var paths = new ArrayList<String>();
-        try {
-            if (TrustedProjects.isProjectTrusted(project)) {
-                for (var root : ProjectLevelVcsManager.getInstance(project).getRootsUnderVcs(GitVcs.getInstance(project))) {
-                    paths.addAll(read(root));
-                }
-            }
-            return new Snapshot(paths, "No hay cambios locales.");
-        } catch (VcsException | IllegalArgumentException failure) {
-            return new Snapshot(List.of(), "El total de cambios no está disponible.");
+    private GitChangesSnapshot load() {
+        if (!TrustedProjects.isProjectTrusted(project)) {
+            return new GitChangesSnapshot(List.of(), "El total de cambios no está disponible.");
         }
-    }
 
-    private List<String> read(VirtualFile root) throws VcsException {
-        return GitStatus.parse(new StatusHandler(project, root).run()).stream().map(GitStatus.Entry::label).toList();
+        var roots = ProjectLevelVcsManager.getInstance(project)
+                .getRootsUnderVcsWithoutFiltering(GitVcs.getInstance(project));
+        return GitChangesSnapshot.read(roots.stream()
+                .distinct()
+                .sorted(Comparator.comparing(VirtualFile::getPath))
+                .map(root -> new GitChangesSnapshot.Repository(root.getPath(),
+                        () -> GitStatus.parse(new StatusHandler(project, root).run())))
+                .toList());
     }
 
     private static final class StatusHandler extends GitBinaryHandler {
@@ -104,10 +95,10 @@ public final class GitChangesService {
         }
     }
 
-    private void publish(Snapshot result) {
-        int previousCount = snapshot.paths().size();
+    private void publish(GitChangesSnapshot result) {
+        int previousCount = snapshot.rows().size();
         snapshot = result;
-        int count = result.paths().size();
+        int count = result.rows().size();
         if (count != previousCount) {
             window.setIcon(count == 0 ? AllIcons.Vcs.Branch : new CountBadge(count));
         }

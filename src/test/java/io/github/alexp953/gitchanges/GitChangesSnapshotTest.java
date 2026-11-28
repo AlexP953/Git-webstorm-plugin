@@ -1,0 +1,44 @@
+package io.github.alexp953.gitchanges;
+
+import com.intellij.openapi.vcs.VcsException;
+import org.junit.Test;
+
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+
+public class GitChangesSnapshotTest {
+    private static final GitStatus.Entry CHANGE = new GitStatus.Entry("shared.txt", null, '.', 'M', false);
+
+    @Test
+    public void identifiesTheSameRelativePathInTwoRepositories() {
+        var snapshot = GitChangesSnapshot.read(List.of(
+                new GitChangesSnapshot.Repository("/project/one", () -> List.of(CHANGE)),
+                new GitChangesSnapshot.Repository("/project/two", () -> List.of(CHANGE))
+        ));
+
+        assertEquals(List.of(
+                "[/project/one] shared.txt | Trabajo: modificado",
+                "[/project/two] shared.txt | Trabajo: modificado"
+        ), snapshot.rows());
+    }
+
+    @Test
+    public void distinguishesNoGitFromACleanRepository() {
+        assertEquals("Git no está configurado en este proyecto.", GitChangesSnapshot.read(List.of()).message());
+        assertEquals("No hay cambios locales.", GitChangesSnapshot.read(List.of(
+                new GitChangesSnapshot.Repository("/project", List::of)
+        )).message());
+    }
+
+    @Test
+    public void discardsPartialResultsWhenOneRepositoryFails() {
+        var snapshot = GitChangesSnapshot.read(List.of(
+                new GitChangesSnapshot.Repository("/project/one", () -> List.of(CHANGE)),
+                new GitChangesSnapshot.Repository("/project/two", () -> { throw new VcsException("Git failed"); })
+        ));
+
+        assertEquals(List.of(), snapshot.rows());
+        assertEquals("El total de cambios no está disponible.", snapshot.message());
+    }
+}

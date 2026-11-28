@@ -96,21 +96,25 @@ final class GitStatus {
         try {
             var path = StandardCharsets.UTF_8.newDecoder()
                     .decode(ByteBuffer.wrap(raw.getBytes(StandardCharsets.ISO_8859_1)));
-            var label = new StringBuilder(path.length());
-            for (int i = 0; i < path.length(); i++) {
-                char character = path.charAt(i);
-                if (Character.isISOControl(character) || Character.getType(character) == Character.FORMAT) {
-                    label.append("\\u").append(HexFormat.of().toHexDigits(character));
-                } else {
-                    if (character == '\\') {
-                        label.append('\\');
-                    }
-                    label.append(character);
-                }
-            }
-            return label.toString();
+            return escapePath(path);
         } catch (CharacterCodingException malformedPath) {
             return "\\x" + HexFormat.ofDelimiter("\\x").formatHex(raw.getBytes(StandardCharsets.ISO_8859_1));
         }
+    }
+
+    static String escapePath(CharSequence path) {
+        var label = new StringBuilder(path.length());
+        for (int i = 0; i < path.length(); i++) {
+            char character = path.charAt(i);
+            if (Character.isISOControl(character) || Character.getType(character) == Character.FORMAT) {
+                label.append("\\u").append(HexFormat.of().toHexDigits(character));
+            } else {
+                if (character == '\\') {
+                    label.append('\\');
+                }
+                label.append(character);
+            }
+        }
+        return label.toString();
     }
 }

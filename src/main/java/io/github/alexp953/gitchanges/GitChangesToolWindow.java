@@ -27,7 +27,7 @@ public final class GitChangesToolWindow implements ToolWindowFactory {
         files.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         project.getService(GitChangesService.class).show(snapshot -> {
             files.getEmptyText().setText(snapshot.message());
-            files.setListData(snapshot.paths().toArray(String[]::new));
+            files.setListData(snapshot.rows().toArray(String[]::new));
         });
         var content = ContentFactory.getInstance().createContent(new JBScrollPane(files), "", false);
         content.setPreferredFocusableComponent(files);
