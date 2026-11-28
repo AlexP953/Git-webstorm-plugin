@@ -76,7 +76,7 @@ public final class GitChangesService {
     }
 
     private List<String> read(VirtualFile root) throws VcsException {
-        return GitStatus.parse(new StatusHandler(project, root).run());
+        return GitStatus.parse(new StatusHandler(project, root).run()).stream().map(GitStatus.Entry::label).toList();
     }
 
     private static final class StatusHandler extends GitBinaryHandler {
