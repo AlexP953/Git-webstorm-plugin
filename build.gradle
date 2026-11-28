@@ -1,0 +1,43 @@
+plugins {
+    id 'java'
+    id 'org.jetbrains.intellij.platform' version '2.20.1'
+}
+
+group = 'io.github.alexp953'
+version = '0.1.0'
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+repositories {
+    mavenCentral()
+    intellijPlatform {
+        defaultRepositories()
+    }
+}
+
+dependencies {
+    intellijPlatform {
+        webstorm('2025.3')
+        bundledPlugin('Git4Idea')
+    }
+    testImplementation 'junit:junit:4.13.2'
+}
+
+intellijPlatform {
+    pluginConfiguration {
+        ideaVersion {
+            sinceBuild = '253'
+            untilBuild = provider { null }
+        }
+    }
+}
+
+tasks.named('runIde') {
+    args providers.gradleProperty('testProject').map { [it] }.getOrElse([])
+}

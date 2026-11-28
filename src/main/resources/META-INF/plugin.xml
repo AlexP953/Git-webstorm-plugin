@@ -1,0 +1,14 @@
+<idea-plugin>
+    <id>io.github.alexp953.gitchanges</id>
+    <name>Cambios de Git</name>
+    <vendor>AlexP953</vendor>
+    <description>Consulta los cambios locales de Git en WebStorm.</description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>Git4Idea</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Cambios de Git" anchor="left" icon="AllIcons.Vcs.Branch"
+                    factoryClass="io.github.alexp953.gitchanges.GitChangesToolWindow"/>
+    </extensions>
+</idea-plugin>
