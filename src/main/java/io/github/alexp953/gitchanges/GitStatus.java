@@ -9,8 +9,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 
 final class GitStatus {
-    static final String[] OPTIONS = {"--porcelain=v2", "-z", "--untracked-files=all"};
-
     record Entry(String path, String originalPath, char index, char worktree, boolean conflicted) {
         String label() {
             String name = originalPath == null ? path : originalPath + " → " + path;

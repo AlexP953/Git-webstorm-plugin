@@ -1,5 +1,8 @@
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
+import java.util.zip.ZipFile
+import groovy.xml.XmlSlurper
 
 plugins {
     id 'java'
@@ -68,22 +71,30 @@ def defaultPluginsDir = installVersion.map { ideVersion ->
 def pluginsDir = providers.gradleProperty('webstormPluginsDir').orElse(defaultPluginsDir)
 def pluginFolder = rootProject.name
 def pluginArchive = tasks.named('buildPlugin', Zip).flatMap { it.archiveFile }
+def pluginId = new XmlSlurper().parse(file('src/main/resources/META-INF/plugin.xml')).id.text()
 
-tasks.register('installPlugin', Sync) {
+def hasPluginId = { jar, id ->
+    try {
+        new ZipFile(jar.toFile()).withCloseable { archive ->
+            def descriptor = archive.getEntry('META-INF/plugin.xml')
+            descriptor != null && archive.getInputStream(descriptor).withCloseable { input ->
+                def plugin = new XmlSlurper().parse(input)
+                plugin.name() == 'idea-plugin' && plugin.id.size() == 1 && plugin.id.text().trim() == id
+            }
+        }
+    } catch (IOException | org.xml.sax.SAXException ignored) {
+        false
+    }
+}
+
+tasks.register('installPlugin') {
     group = 'distribution'
     description = 'Builds and installs the plugin in the local WebStorm profile.'
-    doNotTrackState('WebStorm can change files in the installed plugin directory.')
     dependsOn tasks.named('buildPlugin')
-    from({ zipTree(pluginArchive.get().asFile) }) {
-        include "${pluginFolder}/**"
-        includeEmptyDirs = false
-        eachFile { details ->
-            details.path = details.path.substring(pluginFolder.length() + 1)
-        }
-    }
-    into pluginsDir.map { new File(file(it), pluginFolder) }
-    doFirst {
-        def destination = destinationDir.toPath()
+    doLast {
+        def destination = new File(file(pluginsDir.get()), pluginFolder).toPath()
+        def lib = destination.resolve('lib')
+        def installedJar = null
         if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
             def expectedRoot = destination.parent.toRealPath().resolve(destination.fileName)
             Files.walk(destination).withCloseable { paths ->
@@ -93,9 +104,41 @@ tasks.register('installPlugin', Sync) {
                     throw new GradleException("La instalación contiene enlaces simbólicos o redirecciones: ${destination}.")
                 }
             }
+            def matchingJars = Files.isDirectory(lib) ? Files.list(lib).withCloseable { jars ->
+                jars.filter { jar -> Files.isRegularFile(jar) && jar.fileName.toString().endsWith('.jar') &&
+                        hasPluginId(jar, pluginId) }.toList()
+            } : []
+            if (matchingJars.size() != 1) {
+                throw new GradleException("No se pudo identificar una instalación de ${pluginId} en ${destination}.")
+            }
+            installedJar = matchingJars[0]
         }
-    }
-    doLast {
-        logger.lifecycle("Plugin instalado en ${destinationDir}. Abre WebStorm para activarlo.")
+
+        new ZipFile(pluginArchive.get().asFile).withCloseable { archive ->
+            def files = archive.entries().findAll { entry -> !entry.directory }
+            if (files.size() != 1 || !(files[0].name ==~ /${java.util.regex.Pattern.quote(pluginFolder)}\/lib\/[^\/\\\\]+\.jar/)) {
+                throw new GradleException('El paquete debe contener un único JAR del plugin.')
+            }
+            def entry = files[0]
+            def target = installedJar ?: lib.resolve(entry.name.substring(entry.name.lastIndexOf('/') + 1))
+            Files.createDirectories(lib)
+            def staged = Files.createTempFile(lib, 'plugin-', '.tmp')
+            try {
+                archive.getInputStream(entry).withCloseable { input ->
+                    Files.copy(input, staged, StandardCopyOption.REPLACE_EXISTING)
+                }
+                if (!hasPluginId(staged, pluginId)) {
+                    throw new GradleException("El paquete no contiene el plugin ${pluginId}.")
+                }
+                if (installedJar == null) {
+                    Files.move(staged, target)
+                } else {
+                    Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                }
+            } finally {
+                Files.deleteIfExists(staged)
+            }
+        }
+        logger.lifecycle("Plugin instalado en ${destination}. Abre WebStorm para activarlo.")
     }
 }

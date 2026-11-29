@@ -17,7 +17,7 @@ El comando compila e instala el plugin en el perfil de usuario de WebStorm 2025.
 
 - Para instalarlo en otra versión, añade `-PwebstormVersion=2026.1` con la versión mayor que aparece en **Help → About**. Por ejemplo, usa `2026.1` para WebStorm `2026.1.2`.
 - Si WebStorm usa una carpeta de plugins personalizada, consulta su ruta en **Help → Diagnostic Tools → Special Files and Folders**. Añade `"-PwebstormPluginsDir=RUTA"` y sustituye `RUTA` por esa ruta completa.
-- Para actualizar esta instalación, cierra WebStorm y ejecuta el mismo comando con el código actualizado.
+- Para actualizar esta instalación, cierra WebStorm y ejecuta el mismo comando con el código actualizado. El instalador identifica y sustituye el JAR del plugin y conserva el resto de la carpeta.
 
 ### Instalación desde un ZIP
 
@@ -30,8 +30,9 @@ Abre **Cambios de Git** desde la barra izquierda de ventanas de herramientas o d
 - La lista incluye cambios preparados, cambios sin preparar y archivos nuevos sin seguimiento. Cada archivo cuenta una vez por repositorio.
 - Cada fila muestra la ruta relativa y el estado. Si un archivo tiene cambios preparados y sin preparar, la fila muestra ambos. En proyectos con varios repositorios Git configurados, cada fila identifica su repositorio.
 - Los archivos ignorados sin seguimiento y los cambios que solo están en commits quedan fuera del recuento.
-- La lista y la insignia se actualizan cuando WebStorm detecta cambios en los archivos o cuando vuelves al IDE después de trabajar en otra aplicación.
-- La insignia se oculta si el repositorio está limpio, si el proyecto carece de repositorios Git configurados o si falla la consulta. El panel indica cuál de estas situaciones se aplica.
+- El repositorio padre muestra los cambios de referencia de un submódulo. Para ver los archivos modificados dentro del submódulo, configúralo como raíz Git de WebStorm.
+- La lista y la insignia se actualizan cuando WebStorm detecta cambios en los archivos, el índice o el repositorio, o al volver al IDE desde otra aplicación.
+- La insignia se oculta si el repositorio está limpio, si el proyecto carece de repositorios Git configurados o si falla la consulta. La consulta falla si una raíz configurada deja de estar disponible o si Git necesita ejecutar un filtro o descargar un objeto.
 
 ## Desarrollo
 

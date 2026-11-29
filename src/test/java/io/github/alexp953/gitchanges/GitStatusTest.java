@@ -1,14 +1,23 @@
 package io.github.alexp953.gitchanges;
 
+import com.intellij.openapi.vcs.VcsException;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 
 public class GitStatusTest {
     @Rule
@@ -29,6 +38,66 @@ public class GitStatusTest {
     @Test
     public void cleanRepositoryHasNoRows() throws Exception {
         assertEquals(List.of(), paths(repository()));
+    }
+
+    @Test
+    public void rejectsARequiredConversionWithoutRunningItsFilter() throws Exception {
+        var root = repository();
+        git(root, "config", "filter.Test.Driver.clean", "echo filter-ran > filter-marker");
+        git(root, "config", "filter.Test.Driver.process", "echo filter-ran > filter-marker");
+        Files.writeString(root.resolve(".gitattributes"), "tracked.txt filter=Test.Driver\n");
+        var tracked = root.resolve("tracked.txt");
+        Files.writeString(tracked, "edit");
+        Files.setLastModifiedTime(tracked, FileTime.fromMillis(100_000));
+
+        assertThrows(VcsException.class, () -> status(root));
+        assertFalse(Files.exists(root.resolve("filter-marker")));
+    }
+
+    @Test
+    public void readsStatusWhenConfiguredFiltersAreUnused() throws Exception {
+        var root = repository();
+        git(root, "config", "filter.Test.Driver.clean", "echo filter-ran > filter-marker");
+        Files.writeString(root.resolve("tracked.txt"), "changed size");
+
+        assertEquals(List.of("tracked.txt | Trabajo: modificado"), formattedRows(root));
+        assertFalse(Files.exists(root.resolve("filter-marker")));
+    }
+
+    @Test
+    public void reportsMissingPromisorObjectsWithoutFetchingThem() throws Exception {
+        var remote = repository();
+        var clone = repository();
+        var tree = new String(git(clone, "rev-parse", "HEAD^{tree}"), StandardCharsets.UTF_8).strip();
+        var objects = clone.resolve(".git/objects");
+        Files.delete(objects.resolve(tree.substring(0, 2)).resolve(tree.substring(2)));
+        git(clone, "config", "remote.origin.url", remote.toUri().toString());
+        git(clone, "config", "remote.origin.promisor", "true");
+
+        assertThrows(VcsException.class, () -> status(clone));
+        try (var packs = Files.list(objects.resolve("pack"))) {
+            assertEquals(0, packs.count());
+        }
+        // The same local remote can supply the missing object when fetched by ordinary Git.
+        git(clone, "cat-file", "-e", tree);
+    }
+
+    @Test
+    public void rejectsANestedDirectoryWithoutItsOwnGitRoot() throws Exception {
+        var nested = Files.createDirectory(repository().resolve("nested"));
+
+        assertThrows(VcsException.class, () -> status(nested));
+    }
+
+    @Test
+    public void readsChangesInALinkedWorktree() throws Exception {
+        var root = repository();
+        var linked = temporary.getRoot().toPath().resolve("linked");
+        git(root, "worktree", "add", "-b", "linked", linked.toString());
+        Files.writeString(linked.resolve("tracked.txt"), "changed size");
+        git(linked, "add", "tracked.txt");
+
+        assertEquals(List.of("tracked.txt | Índice: modificado"), formattedRows(linked));
     }
 
     @Test
@@ -98,8 +167,25 @@ public class GitStatusTest {
     }
 
     private List<GitStatus.Entry> status(Path root) throws Exception {
-        return GitStatus.parse(git(root, "--no-optional-locks", "status",
-                "--porcelain=v2", "-z", "--untracked-files=all"));
+        return GitStatusQuery.read((command, config, args) -> {
+            var parameters = new ArrayList<>(GitStatusQuery.GLOBAL_OPTIONS);
+            for (var override : config) {
+                parameters.add("-c");
+                parameters.add(override);
+            }
+            parameters.add(command.name().toLowerCase(Locale.ROOT));
+            parameters.addAll(List.of(args));
+            try {
+                var process = gitProcess(root, GitStatusQuery.ENVIRONMENT, parameters);
+                var output = process.getInputStream().readAllBytes();
+                if (process.waitFor() != 0) {
+                    throw new VcsException("Git read failed");
+                }
+                return output;
+            } catch (IOException | InterruptedException failure) {
+                throw new AssertionError(failure);
+            }
+        });
     }
 
     private Path repository() throws Exception {
@@ -121,15 +207,21 @@ public class GitStatusTest {
     }
 
     private byte[] gitExpecting(Path root, int exitCode, String... args) throws Exception {
-        var command = new java.util.ArrayList<>(List.of("git"));
-        command.addAll(List.of(args));
+        var process = gitProcess(root, Map.of(), List.of(args));
+        var output = process.getInputStream().readAllBytes();
+        assertEquals(List.of(args).toString(), exitCode, process.waitFor());
+        return output;
+    }
+
+    private Process gitProcess(Path root, Map<String, String> environment, List<String> args) throws IOException {
+        var command = new ArrayList<>(List.of("git"));
+        command.addAll(args);
         var builder = new ProcessBuilder(command).directory(root.toFile())
                 .redirectError(ProcessBuilder.Redirect.INHERIT);
+        builder.environment().keySet().removeIf(name -> name.toUpperCase(Locale.ROOT).startsWith("GIT_"));
         builder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
-        builder.environment().put("GIT_CONFIG_GLOBAL", root.resolve(".git/test-global-config").toString());
-        var process = builder.start();
-        var output = process.getInputStream().readAllBytes();
-        assertEquals(command.toString(), exitCode, process.waitFor());
-        return output;
+        builder.environment().put("GIT_CONFIG_GLOBAL", temporary.getRoot().toPath().resolve("test-global-config").toString());
+        builder.environment().putAll(environment);
+        return builder.start();
     }
 }
