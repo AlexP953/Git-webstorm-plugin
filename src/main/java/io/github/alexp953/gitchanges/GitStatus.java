@@ -58,6 +58,9 @@ final class GitStatus {
         var entries = new LinkedHashMap<String, Entry>();
         for (int i = 0; i < end; i++) {
             var record = records[i];
+            if (record.startsWith("# ")) {
+                continue;
+            }
             if (record.length() < 3 || record.charAt(1) != ' ') {
                 throw new IllegalArgumentException("Malformed Git status record");
             }

@@ -32,6 +32,17 @@ public class GitStatusTest {
     }
 
     @Test
+    public void ignoresStashHeaderAndKeepsPendingChanges() throws Exception {
+        var root = repository();
+        Files.writeString(root.resolve("tracked.txt"), "stashed");
+        git(root, "stash", "push");
+        git(root, "config", "status.showStash", "true");
+        Files.writeString(root.resolve("tracked.txt"), "pending");
+
+        assertEquals(List.of("tracked.txt | Trabajo: modificado"), formattedRows(root));
+    }
+
+    @Test
     public void reportsBothStatesAndKeepsDeletedAndRenamedPaths() throws Exception {
         var root = repository();
         Files.writeString(root.resolve("old name.txt"), "rename me");
