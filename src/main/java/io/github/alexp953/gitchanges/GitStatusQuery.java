@@ -1,0 +1,145 @@
+package io.github.alexp953.gitchanges;
+
+import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.vcs.VcsException;
+import git4idea.commands.GitCommand;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
+import java.util.Map;
+
+final class GitStatusQuery {
+    private static final Path ORIGINAL_GIT_DIRECTORY = Path.of(".git");
+
+    @FunctionalInterface
+    interface Runner {
+        Result run(GitCommand command, Path gitDirectory, Map<String, String> environment, String... args)
+                throws VcsException;
+    }
+
+    record Result(int exitCode, byte[] output) {
+        byte[] requireSuccess() throws VcsException {
+            if (exitCode != 0) {
+                throw new VcsException("Git read failed");
+            }
+            return output;
+        }
+    }
+
+    private GitStatusQuery() {
+    }
+
+    static List<GitStatus.Entry> read(Path root, Runner runner) throws VcsException {
+        try {
+            var repo = readRepository(root, runner);
+            var config = runner.run(GitCommand.CONFIG, ORIGINAL_GIT_DIRECTORY, Map.of(), "--null", "--includes", "--list")
+                    .requireSuccess();
+
+            var snapshot = Files.createTempDirectory("webstorm-git-status-");
+            try {
+                Files.write(snapshot.resolve("config"), GitStatusConfig.sanitize(config));
+                Files.writeString(snapshot.resolve("HEAD"), repo.head() + "\n");
+                Files.createDirectory(snapshot.resolve("refs"));
+                var info = Files.createDirectory(snapshot.resolve("info"));
+                copyIfPresent(repo.commonDirectory().resolve("info/attributes"), info.resolve("attributes"));
+                copyIfPresent(repo.commonDirectory().resolve("info/exclude"), info.resolve("exclude"));
+                copyIfPresent(repo.gitDirectory().resolve("info/sparse-checkout"), info.resolve("sparse-checkout"));
+                copyReplacementRefs(repo.commonDirectory(), snapshot, runner);
+                // Preserve the index time so Git can detect worktree edits made in the same clock tick.
+                copyIfPresent(repo.gitDirectory().resolve("index"), snapshot.resolve("index"));
+                // Git refreshes split-index timestamps even during status. Give it private copies.
+                try (var indexes = Files.newDirectoryStream(repo.gitDirectory(), "sharedindex.*")) {
+                    for (var index : indexes) {
+                        copyIfPresent(index, snapshot.resolve(index.getFileName()));
+                    }
+                }
+
+                var environment = Map.of(
+                        "GIT_CONFIG_NOSYSTEM", "1",
+                        "GIT_CONFIG_GLOBAL", Files.createFile(snapshot.resolve("global-config")).toString(),
+                        "GIT_OBJECT_DIRECTORY", repo.objects().toString()
+                );
+                // A submodule's worktree is queried independently if WebStorm has configured it as a root.
+                return GitStatus.parse(runner.run(GitCommand.STATUS, snapshot, environment,
+                        "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=dirty").requireSuccess());
+            } finally {
+                FileUtil.delete(snapshot.toFile());
+            }
+        } catch (IOException failure) {
+            throw new VcsException("Cannot prepare a read-only Git status query", failure);
+        }
+    }
+
+    private record Repository(Path gitDirectory, Path commonDirectory, Path objects, String head) {}
+
+    private static Repository readRepository(Path root, Runner runner) throws IOException, VcsException {
+        var result = runner.run(GitCommand.REV_PARSE, ORIGINAL_GIT_DIRECTORY, Map.of(),
+                "--absolute-git-dir", "--git-common-dir", "--git-path", "objects", "--verify", "--quiet", "HEAD");
+        if (result.exitCode() != 0 && result.exitCode() != 1) {
+            result.requireSuccess();
+        }
+        boolean unborn = result.exitCode() == 1;
+        var lines = decode(result.output()).lines().toList();
+        if (lines.isEmpty()) {
+            throw new VcsException("Missing Git repository metadata");
+        }
+        String head = "ref: refs/heads/unborn";
+        if (!unborn) {
+            head = lines.getLast();
+            if (!head.matches("[0-9a-f]{40}|[0-9a-f]{64}")) {
+                throw new VcsException("Invalid Git repository HEAD");
+            }
+        }
+        if (lines.size() == (unborn ? 3 : 4)) {
+            return new Repository(root.resolve(lines.get(0)), root.resolve(lines.get(1)), root.resolve(lines.get(2)), head);
+        }
+        // Git does not escape embedded newlines in path output. Read each path separately when needed.
+        return new Repository(
+                gitPath(root, runner, "--absolute-git-dir"),
+                gitPath(root, runner, "--git-common-dir"),
+                gitPath(root, runner, "--git-path", "objects"), head);
+    }
+
+    private static Path gitPath(Path root, Runner runner, String... args) throws IOException, VcsException {
+        var output = decode(runner.run(GitCommand.REV_PARSE, ORIGINAL_GIT_DIRECTORY, Map.of(), args).requireSuccess());
+        if (!output.endsWith("\n") || output.length() == 1) {
+            throw new VcsException("Invalid Git repository path");
+        }
+        int end = output.length() - 1;
+        if (java.io.File.separatorChar == '\\' && output.charAt(end - 1) == '\r') {
+            end--;
+        }
+        return root.resolve(output.substring(0, end));
+    }
+
+    private static String decode(byte[] output) throws IOException {
+        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(output)).toString();
+    }
+
+    private static void copyReplacementRefs(Path commonDirectory, Path snapshot, Runner runner)
+            throws IOException, VcsException {
+        if (Files.exists(commonDirectory.resolve("refs/replace"))
+                || Files.exists(commonDirectory.resolve("packed-refs"))
+                || Files.exists(commonDirectory.resolve("reftable"))) {
+            var refs = runner.run(GitCommand.FOR_EACH_REF, ORIGINAL_GIT_DIRECTORY, Map.of(),
+                    "--format=%(objectname) %(refname)", "refs/replace").requireSuccess();
+            if (refs.length > 0) {
+                Files.write(snapshot.resolve("packed-refs"), refs);
+            }
+        }
+    }
+
+    private static void copyIfPresent(Path source, Path target) throws IOException {
+        try {
+            Files.copy(source, target, StandardCopyOption.COPY_ATTRIBUTES);
+        } catch (NoSuchFileException absent) {
+            // This repository does not have this optional metadata.
+        }
+    }
+}

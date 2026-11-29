@@ -1,0 +1,144 @@
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
+import java.util.zip.ZipFile
+import groovy.xml.XmlSlurper
+
+plugins {
+    id 'java'
+    id 'org.jetbrains.intellij.platform' version '2.20.1'
+}
+
+group = 'io.github.alexp953'
+version = '0.1.0'
+def targetWebStormVersion = '2025.3'
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+repositories {
+    mavenCentral()
+    intellijPlatform {
+        defaultRepositories()
+    }
+}
+
+dependencies {
+    intellijPlatform {
+        webstorm(targetWebStormVersion)
+        bundledPlugin('Git4Idea')
+    }
+    testImplementation 'junit:junit:4.13.2'
+}
+
+intellijPlatform {
+    pluginConfiguration {
+        ideaVersion {
+            sinceBuild = '253'
+            untilBuild = provider { null }
+        }
+    }
+}
+
+tasks.named('runIde') {
+    args providers.gradleProperty('testProject').map { [it] }.getOrElse([])
+}
+
+def installVersion = providers.gradleProperty('webstormVersion').orElse(targetWebStormVersion)
+def defaultPluginsDir = installVersion.map { ideVersion ->
+    if (!(ideVersion ==~ /\d{4}\.\d+/)) {
+        throw new GradleException('Use la versión mayor de WebStorm, por ejemplo -PwebstormVersion=2025.3.')
+    }
+
+    def home = System.getProperty('user.home')
+    def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+    def profile = "JetBrains/WebStorm${ideVersion}"
+    if (os.startsWith('windows')) {
+        def appData = System.getenv('APPDATA') ?: "${home}/AppData/Roaming"
+        return "${appData}/${profile}/plugins".toString()
+    }
+    if (os.startsWith('mac')) {
+        return "${home}/Library/Application Support/${profile}/plugins".toString()
+    }
+    def dataDir = System.getenv('XDG_DATA_HOME') ?: "${home}/.local/share"
+    "${dataDir}/${profile}".toString()
+}
+def pluginsDir = providers.gradleProperty('webstormPluginsDir').orElse(defaultPluginsDir)
+def pluginFolder = rootProject.name
+def pluginArchive = tasks.named('buildPlugin', Zip).flatMap { it.archiveFile }
+def pluginId = new XmlSlurper().parse(file('src/main/resources/META-INF/plugin.xml')).id.text()
+
+def hasPluginId = { jar, id ->
+    try {
+        new ZipFile(jar.toFile()).withCloseable { archive ->
+            def descriptor = archive.getEntry('META-INF/plugin.xml')
+            descriptor != null && archive.getInputStream(descriptor).withCloseable { input ->
+                def plugin = new XmlSlurper().parse(input)
+                plugin.name() == 'idea-plugin' && plugin.id.size() == 1 && plugin.id.text().trim() == id
+            }
+        }
+    } catch (IOException | org.xml.sax.SAXException ignored) {
+        false
+    }
+}
+
+tasks.register('installPlugin') {
+    group = 'distribution'
+    description = 'Builds and installs the plugin in the local WebStorm profile.'
+    dependsOn tasks.named('buildPlugin')
+    doLast {
+        def destination = new File(file(pluginsDir.get()), pluginFolder).toPath()
+        def lib = destination.resolve('lib')
+        def installedJar = null
+        if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
+            def expectedRoot = destination.parent.toRealPath().resolve(destination.fileName)
+            Files.walk(destination).withCloseable { paths ->
+                if (paths.anyMatch { path ->
+                    Files.isSymbolicLink(path) || path.toRealPath() != expectedRoot.resolve(destination.relativize(path))
+                }) {
+                    throw new GradleException("La instalación contiene enlaces simbólicos o redirecciones: ${destination}.")
+                }
+            }
+            def matchingJars = Files.isDirectory(lib) ? Files.list(lib).withCloseable { jars ->
+                jars.filter { jar -> Files.isRegularFile(jar) && jar.fileName.toString().endsWith('.jar') &&
+                        hasPluginId(jar, pluginId) }.toList()
+            } : []
+            if (matchingJars.size() != 1) {
+                throw new GradleException("No se pudo identificar una instalación de ${pluginId} en ${destination}.")
+            }
+            installedJar = matchingJars[0]
+        }
+
+        new ZipFile(pluginArchive.get().asFile).withCloseable { archive ->
+            def files = archive.entries().findAll { entry -> !entry.directory }
+            if (files.size() != 1 || !(files[0].name ==~ /${java.util.regex.Pattern.quote(pluginFolder)}\/lib\/[^\/\\\\]+\.jar/)) {
+                throw new GradleException('El paquete debe contener un único JAR del plugin.')
+            }
+            def entry = files[0]
+            def target = installedJar ?: lib.resolve(entry.name.substring(entry.name.lastIndexOf('/') + 1))
+            Files.createDirectories(lib)
+            def staged = Files.createTempFile(lib, 'plugin-', '.tmp')
+            try {
+                archive.getInputStream(entry).withCloseable { input ->
+                    Files.copy(input, staged, StandardCopyOption.REPLACE_EXISTING)
+                }
+                if (!hasPluginId(staged, pluginId)) {
+                    throw new GradleException("El paquete no contiene el plugin ${pluginId}.")
+                }
+                if (installedJar == null) {
+                    Files.move(staged, target)
+                } else {
+                    Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                }
+            } finally {
+                Files.deleteIfExists(staged)
+            }
+        }
+        logger.lifecycle("Plugin instalado en ${destination}. Abre WebStorm para activarlo.")
+    }
+}
