@@ -4,7 +4,7 @@ Consulta cuántos archivos tienen cambios locales y qué ha cambiado en cada uno
 
 ## Instalación con un comando
 
-Necesitas WebStorm 2025.3 o posterior, Git instalado y la integración Git de WebStorm habilitada. Para instalar desde el código fuente, necesitas también un JDK 21. Comprueba con `javac -version` que la terminal lo encuentra.
+Necesitas WebStorm 2025.3 o posterior, Git 2.32 o posterior instalado de forma nativa y la integración Git de WebStorm habilitada. Para instalar desde el código fuente, necesitas también un JDK 21. Comprueba con `git --version` y `javac -version` que la terminal los encuentra.
 
 Cierra WebStorm y abre una terminal en la carpeta del repositorio. Ejecuta el comando de tu sistema.
 

@@ -1,6 +1,9 @@
 package io.github.alexp953.gitchanges;
 
+import com.intellij.execution.ExecutionException;
+import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.openapi.vcs.VcsException;
+import git4idea.commands.GitCommand;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -18,6 +21,7 @@ import java.util.Map;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assume.assumeFalse;
 
 public class GitStatusTest {
     @Rule
@@ -65,6 +69,42 @@ public class GitStatusTest {
     }
 
     @Test
+    public void preservesAnExplicitlyDisabledProcessFilter() throws Exception {
+        var root = repository();
+        git(root, "config", "filter.Test.clean", "echo filter-ran > filter-marker");
+        git(root, "config", "filter.Test.process", "");
+        Files.writeString(root.resolve(".gitattributes"), "tracked.txt filter=Test\n");
+        var tracked = root.resolve("tracked.txt");
+        Files.writeString(tracked, "edit");
+        Files.setLastModifiedTime(tracked, FileTime.fromMillis(100_000));
+
+        assertEquals(List.of(".gitattributes | Sin seguimiento", "tracked.txt | Trabajo: modificado"),
+                formattedRows(root).stream().sorted().toList());
+        assertFalse(Files.exists(root.resolve("filter-marker")));
+    }
+
+    @Test
+    public void ignoresAFilterAddedAfterReadingConfiguration() throws Exception {
+        var root = repository();
+        Files.writeString(root.resolve(".gitattributes"), "tracked.txt filter=Late\n");
+        var tracked = root.resolve("tracked.txt");
+        Files.writeString(tracked, "edit");
+        Files.setLastModifiedTime(tracked, FileTime.fromMillis(100_000));
+
+        status(root, Map.of(), () -> {
+            try {
+                git(root, "config", "filter.Late.clean", "echo filter-ran > filter-marker");
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            }
+        });
+
+        assertFalse(Files.exists(root.resolve("filter-marker")));
+        assertThrows(VcsException.class, () -> status(root));
+        assertFalse(Files.exists(root.resolve("filter-marker")));
+    }
+
+    @Test
     public void reportsMissingPromisorObjectsWithoutFetchingThem() throws Exception {
         var remote = repository();
         var clone = repository();
@@ -98,6 +138,84 @@ public class GitStatusTest {
         git(linked, "add", "tracked.txt");
 
         assertEquals(List.of("tracked.txt | Índice: modificado"), formattedRows(linked));
+    }
+
+    @Test
+    public void finalProcessUsesEachRootsOwnIndex() throws Exception {
+        var root = repository();
+        var linked = temporary.getRoot().toPath().resolve("linked");
+        git(root, "worktree", "add", "-b", "linked", linked.toString());
+        Files.createFile(root.resolve("main-only.txt"));
+        git(root, "add", "main-only.txt");
+        Files.createFile(linked.resolve("linked-only.txt"));
+        git(linked, "add", "linked-only.txt");
+        var unrelated = repository().resolve(".git");
+        var injected = Map.of(
+                "GIT_INDEX_FILE", unrelated.resolve("index").toString(),
+                "GIT_CONFIG", unrelated.resolve("config").toString(),
+                "GIT_COMMON_DIR", unrelated.toString(),
+                "GIT_CONFIG_COUNT", "1",
+                "GIT_CONFIG_KEY_0", "core.bare",
+                "GIT_CONFIG_VALUE_0", "true"
+        );
+
+        assertEquals(List.of("main-only.txt | Índice: añadido"),
+                status(root, injected, () -> {}).stream().map(GitStatus.Entry::label).toList());
+        assertEquals(List.of("linked-only.txt | Índice: añadido"),
+                status(linked, injected, () -> {}).stream().map(GitStatus.Entry::label).toList());
+    }
+
+    @Test
+    public void handlesAnUnbornBranch() throws Exception {
+        var root = temporary.newFolder().toPath();
+        git(root, "init", "--template=", "-b", "main");
+        Files.createFile(root.resolve("staged.txt"));
+        git(root, "add", "staged.txt");
+
+        assertEquals(List.of("staged.txt | Índice: añadido"), formattedRows(root));
+    }
+
+    @Test
+    public void readsASplitIndexWithoutRefreshingItsOriginalTimestamps() throws Exception {
+        var root = repository();
+        git(root, "update-index", "--split-index");
+        var gitDirectory = root.resolve(".git");
+        var savedTime = FileTime.fromMillis(100_000);
+        List<Path> shared;
+        try (var files = Files.list(gitDirectory)) {
+            shared = files.filter(path -> path.getFileName().toString().startsWith("sharedindex.")).toList();
+        }
+        assertFalse(shared.isEmpty());
+        for (var path : shared) {
+            Files.setLastModifiedTime(path, savedTime);
+        }
+
+        assertEquals(List.of(), formattedRows(root));
+        for (var path : shared) {
+            assertEquals(savedTime, Files.getLastModifiedTime(path));
+        }
+    }
+
+    @Test
+    public void preservesPackedReplacementRefsAndLocalExcludes() throws Exception {
+        var root = repository();
+        Files.writeString(root.resolve("tracked.txt"), "next commit");
+        git(root, "commit", "-am", "second commit");
+        git(root, "replace", "HEAD", "HEAD^");
+        git(root, "pack-refs", "--all");
+        var info = Files.createDirectories(root.resolve(".git/info"));
+        Files.writeString(info.resolve("exclude"), "local.txt\n");
+        Files.createFile(root.resolve("local.txt"));
+
+        assertEquals(List.of("tracked.txt | Índice: modificado"), formattedRows(root));
+    }
+
+    @Test
+    public void readsGitMetadataPathsContainingNewlines() throws Exception {
+        assumeFalse(java.io.File.separatorChar == '\\');
+        var root = Files.move(repository(), temporary.getRoot().toPath().resolve("root\nnew line"));
+
+        assertEquals(List.of(), formattedRows(root));
     }
 
     @Test
@@ -167,22 +285,28 @@ public class GitStatusTest {
     }
 
     private List<GitStatus.Entry> status(Path root) throws Exception {
-        return GitStatusQuery.read((command, config, args) -> {
-            var parameters = new ArrayList<>(GitStatusQuery.GLOBAL_OPTIONS);
-            for (var override : config) {
-                parameters.add("-c");
-                parameters.add(override);
-            }
+        return status(root, Map.of(), () -> {});
+    }
+
+    private List<GitStatus.Entry> status(Path root, Map<String, String> inherited, Runnable beforeStatus)
+            throws VcsException {
+        return GitStatusQuery.read(root, (command, gitDirectory, environment, args) -> {
+            var parameters = new ArrayList<>(GitStatusProcess.options(gitDirectory));
             parameters.add(command.name().toLowerCase(Locale.ROOT));
             parameters.addAll(List.of(args));
+            var commandLine = new GeneralCommandLine().withExePath("git").withWorkDirectory(root.toFile())
+                    .withEnvironment("HOME", temporary.getRoot().toString())
+                    .withEnvironment("XDG_CONFIG_HOME", temporary.getRoot().toString())
+                    .withEnvironment(inherited)
+                    .withParameters(parameters);
             try {
-                var process = gitProcess(root, GitStatusQuery.ENVIRONMENT, parameters);
-                var output = process.getInputStream().readAllBytes();
-                if (process.waitFor() != 0) {
-                    throw new VcsException("Git read failed");
+                if (command == GitCommand.STATUS) {
+                    beforeStatus.run();
                 }
-                return output;
-            } catch (IOException | InterruptedException failure) {
+                var process = GitStatusProcess.start(commandLine, environment);
+                var output = process.getInputStream().readAllBytes();
+                return new GitStatusQuery.Result(process.waitFor(), output);
+            } catch (IOException | InterruptedException | ExecutionException failure) {
                 throw new AssertionError(failure);
             }
         });

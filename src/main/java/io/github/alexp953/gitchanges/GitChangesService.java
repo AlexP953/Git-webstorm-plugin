@@ -1,6 +1,7 @@
 package io.github.alexp953.gitchanges;
 
 import com.intellij.icons.AllIcons;
+import com.intellij.execution.ExecutionException;
 import com.intellij.ide.FrameStateListener;
 import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.openapi.Disposable;
@@ -26,16 +27,21 @@ import com.intellij.util.Alarm;
 import git4idea.GitVcs;
 import git4idea.commands.GitBinaryHandler;
 import git4idea.commands.GitCommand;
+import git4idea.config.GitExecutableManager;
+import git4idea.config.GitVersion;
 import git4idea.repo.GitRepository;
 import git4idea.status.GitStagingAreaHolder;
 
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 @Service(Service.Level.PROJECT)
 public final class GitChangesService implements Disposable {
+    private static final GitVersion MIN_GIT = new GitVersion(2, 32, 0, 0);
     private final Project project;
     private final RefreshRequests requests = new RefreshRequests();
     private final Alarm refreshAlarm = new Alarm(Alarm.ThreadToUse.SWING_THREAD, this);
@@ -182,36 +188,56 @@ public final class GitChangesService implements Disposable {
                     if (root == null || !root.isValid() || !root.isDirectory()) {
                         throw new VcsException("Configured Git root is unavailable");
                     }
-                    return GitStatusQuery.read((command, config, args) ->
-                            new ReadHandler(project, root, command, config, args).run());
+                    return readRoot(root);
                 }))
                 .toList());
     }
 
+    private List<GitStatus.Entry> readRoot(VirtualFile root) throws VcsException {
+        return GitStatusQuery.read(root.toNioPath(), (command, gitDirectory, environment, args) ->
+                new ReadHandler(project, root, command, gitDirectory, environment, args).read());
+    }
+
     private static final class ReadHandler extends GitBinaryHandler {
-        private ReadHandler(Project project, VirtualFile root, GitCommand command, List<String> config, String... args) {
+        private final Map<String, String> environment;
+
+        private ReadHandler(Project project, VirtualFile root, GitCommand command, Path gitDirectory,
+                            Map<String, String> environment, String... args) {
             super(project, root, command);
-            addConfigParameters(config);
-            for (var option : GitStatusQuery.GLOBAL_OPTIONS.reversed()) {
+            this.environment = environment;
+            for (var option : GitStatusProcess.options(gitDirectory).reversed()) {
                 myCommandLine.getParametersList().prepend(option);
             }
-            GitStatusQuery.ENVIRONMENT.forEach(this::addCustomEnvironmentVariable);
             addParameters(args);
+            setSilent(true);
+            setStdoutSuppressed(true);
             setStderrSuppressed(true);
         }
 
         @Override
-        public byte[] run() throws VcsException {
-            // GIT_CONFIG would redirect the configuration listing alone.
-            if (myCommandLine.getEffectiveEnvironment().containsKey("GIT_CONFIG")) {
-                throw new VcsException("Cannot safely read Git configuration with GIT_CONFIG set");
+        protected Process startProcess() throws ExecutionException {
+            return GitStatusProcess.start(myCommandLine, environment);
+        }
+
+        private GitStatusQuery.Result read() throws VcsException {
+            var executable = getExecutable();
+            if (!executable.isLocal()) {
+                throw new VcsException("Git status requires a native Git executable");
+            }
+            var manager = GitExecutableManager.getInstance();
+            var version = manager.getVersion(executable);
+            if (version.isNull()) {
+                version = manager.tryGetVersion(project(), executable);
+            }
+            if (version == null || !version.isLaterOrEqual(MIN_GIT)) {
+                throw new VcsException("Git status requires Git 2.32 or later");
             }
             try {
                 var output = super.run();
-                if (myProcess == null || myProcess.isAlive() || myProcess.exitValue() != 0) {
-                    throw new VcsException("Git read failed");
+                if (myProcess == null || myProcess.isAlive()) {
+                    throw new VcsException("Git read did not finish");
                 }
-                return output;
+                return new GitStatusQuery.Result(myProcess.exitValue(), output);
             } finally {
                 if (myProcess != null && myProcess.isAlive()) {
                     myProcess.destroyForcibly();
