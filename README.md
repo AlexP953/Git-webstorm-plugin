@@ -2,13 +2,26 @@
 
 Consulta cuántos archivos tienen cambios locales y qué ha cambiado en cada uno. La vista es de solo lectura y funciona con repositorios locales sin remoto.
 
-## Instalación
+## Instalación con un comando
 
-Necesitas WebStorm 2025.3 o posterior, la integración Git de WebStorm habilitada y Git instalado.
+Necesitas WebStorm 2025.3 o posterior, Git instalado y la integración Git de WebStorm habilitada. Para instalar desde el código fuente, necesitas también un JDK 21. Comprueba con `javac -version` que la terminal lo encuentra.
 
-1. Si partes del código fuente, ejecuta `./gradlew buildPlugin` con un JDK 21. En Windows, usa `gradlew.bat buildPlugin`.
-2. En los ajustes de WebStorm, abre **Plugins**, pulsa el engranaje y elige **Install Plugin from Disk**.
-3. Selecciona el ZIP del plugin en `build/distributions/` y reinicia WebStorm si te lo pide.
+Cierra WebStorm y abre una terminal en la carpeta del repositorio. Ejecuta el comando de tu sistema.
+
+| Sistema | Comando |
+| --- | --- |
+| Windows (PowerShell) | `.\gradlew.bat installPlugin` |
+| macOS o Ubuntu | `./gradlew installPlugin` |
+
+El comando compila e instala el plugin en el perfil de usuario de WebStorm 2025.3. La primera ejecución descarga las dependencias de compilación. Abre WebStorm al terminar y busca **Cambios de Git**.
+
+- Para instalarlo en otra versión, añade `-PwebstormVersion=2026.1` con la versión mayor que aparece en **Help → About**. Por ejemplo, usa `2026.1` para WebStorm `2026.1.2`.
+- Si WebStorm usa una carpeta de plugins personalizada, consulta su ruta en **Help → Diagnostic Tools → Special Files and Folders**. Añade `"-PwebstormPluginsDir=RUTA"` y sustituye `RUTA` por esa ruta completa.
+- Para actualizar esta instalación, cierra WebStorm y ejecuta el mismo comando con el código actualizado.
+
+### Instalación desde un ZIP
+
+Si ya tienes el ZIP del plugin, abre **Settings → Plugins**, pulsa el engranaje y elige **Install Plugin from Disk**. Selecciona el ZIP y reinicia WebStorm si te lo pide. Puedes generar el ZIP en `build/distributions/` con `./gradlew buildPlugin` en macOS o Ubuntu, o con `.\gradlew.bat buildPlugin` en Windows.
 
 ## Uso
 
