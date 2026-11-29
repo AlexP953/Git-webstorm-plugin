@@ -41,4 +41,18 @@ public class GitChangesSnapshotTest {
         assertEquals(List.of(), snapshot.rows());
         assertEquals("El total de cambios no está disponible.", snapshot.message());
     }
+
+    @Test
+    public void returnsRowsWhenTheNextReadSucceeds() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var repositories = List.of(new GitChangesSnapshot.Repository("/project", () -> {
+            if (attempts.getAndIncrement() == 0) {
+                throw new VcsException("Git failed");
+            }
+            return List.of(CHANGE);
+        }));
+
+        assertEquals(List.of(), GitChangesSnapshot.read(repositories).rows());
+        assertEquals(List.of("shared.txt | Trabajo: modificado"), GitChangesSnapshot.read(repositories).rows());
+    }
 }
