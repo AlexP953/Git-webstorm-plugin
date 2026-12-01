@@ -2,6 +2,7 @@ package io.github.alexp953.gitchanges;
 
 import com.intellij.diff.DiffContentFactory;
 import com.intellij.diff.contents.DocumentContent;
+import com.intellij.diff.util.LineCol;
 import com.intellij.openapi.actionSystem.ActionPlaces;
 import com.intellij.openapi.actionSystem.ActionUiKind;
 import com.intellij.openapi.actionSystem.AnActionEvent;
@@ -87,16 +88,16 @@ public class GitChangesActionsTest extends BasePlatformTestCase {
         }
         var root = Files.createTempDirectory(getTempDir(), "git");
         var outside = Files.writeString(getTempDir().resolve("outside.txt"), "outside contents");
-        var link = Files.createSymbolicLink(root.resolve("link.txt"), outside);
+        var link = Files.createSymbolicLink(root.resolve("link.png"), outside);
         LocalFileSystem.getInstance().refreshAndFindFileByNioFile(outside);
         LocalFileSystem.getInstance().refreshAndFindFileByNioFile(link);
-        var row = untrackedRow(root, "link.txt");
+        var row = untrackedRow(root, "link.png");
 
         var content = diffContent(row, "saved link target");
         assertEquals("saved link target", content.getDocument().getText());
         assertFalse(content.getDocument().isWritable());
         assertNull(content.getHighlightFile());
-        assertNull(content.getOpenFileDescriptor(0));
+        assertNull(content.getNavigatable(new LineCol(0, 0)));
     }
 
     public void testRegularFileDiffStillNavigatesToItsRepository() throws Exception {
@@ -106,8 +107,10 @@ public class GitChangesActionsTest extends BasePlatformTestCase {
 
         var content = diffContent(row, "snapshot");
         assertEquals("snapshot", content.getDocument().getText());
+        assertFalse(content.getDocument().isWritable());
+        assertNotNull(content.getHighlightFile());
         assertEquals(file.toRealPath(), content.getHighlightFile().toNioPath());
-        assertNotNull(content.getOpenFileDescriptor(0));
+        assertNotNull(content.getNavigatable(new LineCol(0, 0)));
     }
 
     private DocumentContent diffContent(GitChangesSnapshot.Row row, String text) throws Exception {

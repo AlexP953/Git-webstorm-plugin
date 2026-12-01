@@ -25,7 +25,6 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VFileProperty;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.components.JBList;
-import com.intellij.vcsUtil.VcsUtil;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JMenuItem;
@@ -38,6 +37,8 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Arrays;
 
@@ -169,7 +170,11 @@ final class GitChangesActions {
 
     private static WorkingFile findWorkingFile(GitChangesSnapshot.Row row) throws IOException {
         var path = row.editorPath();
-        if (path == null) {
+        return path == null ? null : refreshWorkingFile(path);
+    }
+
+    private static WorkingFile refreshWorkingFile(Path path) throws IOException {
+        if (!path.equals(path.toRealPath())) {
             return null;
         }
         // Open the validated target itself so retargeting the row's link cannot change the opened file.
@@ -252,12 +257,30 @@ final class GitChangesActions {
         if (path == null) {
             return factory.createFromBytes(project, content, PlainTextFileType.INSTANCE, side.name().label());
         }
-        if (!SystemInfo.isWindows && path.toString().indexOf('\\') >= 0) {
-            // The local VFS treats a literal backslash as a separator.
-            var type = FileTypeRegistry.getInstance().getFileTypeByFileName(path.getFileName().toString());
-            return factory.createFromBytes(project, content, type, side.name().label());
+        if ("120000".equals(side.mode())
+                || (side.source() == GitComparison.Source.WORKTREE && Files.isSymbolicLink(path))) {
+            return factory.createFromBytes(project, content, PlainTextFileType.INSTANCE, side.name().label());
         }
-        return factory.createFromBytes(project, content, VcsUtil.getFilePath(path.toFile(), false));
+        var file = findDiffFile(path);
+        if (file != null) {
+            return factory.createFromBytes(project, content, file);
+        }
+        var type = FileTypeRegistry.getInstance().getFileTypeByFileName(path.getFileName().toString());
+        return factory.createFromBytes(project, content, type, side.name().label());
+    }
+
+    private static VirtualFile findDiffFile(Path path) {
+        // The local VFS treats a literal backslash as a separator.
+        if ((!SystemInfo.isWindows && path.toString().indexOf('\\') >= 0)
+                || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        try {
+            var file = refreshWorkingFile(path);
+            return file != null && file.isOpenable() ? file.virtualFile() : null;
+        } catch (IOException unavailable) {
+            return null;
+        }
     }
 
     private void warn(String message) {
