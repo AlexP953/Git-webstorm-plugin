@@ -613,6 +613,40 @@ public class GitStatusTest {
         assertThrows(GitChangesSnapshot.OutsideRootException.class, row::editorPath);
     }
 
+    @Test
+    public void editorRejectsCaseDistinctSiblingThroughNtfsJunction() throws Exception {
+        assumeTrue(java.io.File.separatorChar == '\\');
+        var parent = temporary.newFolder().toPath();
+        assumeTrue("Junction fixture requires NTFS", Files.getFileStore(parent).type().equalsIgnoreCase("NTFS"));
+        var enable = new ProcessBuilder("fsutil.exe", "file", "setCaseSensitiveInfo", parent.toString(), "enable")
+                .redirectErrorStream(true).start();
+        var enableOutput = enable.getInputStream().readAllBytes();
+        assumeTrue(new String(enableOutput, StandardCharsets.UTF_8), enable.waitFor() == 0);
+
+        var root = Files.createDirectory(parent.resolve("repo"));
+        var outside = Files.createDirectory(parent.resolve("REPO"));
+        var externalFile = Files.writeString(outside.resolve("new.txt"), "outside");
+        var internalFile = Files.writeString(root.resolve("new.txt"), "inside");
+        var entry = GitStatus.parse("? new.txt\0".getBytes(StandardCharsets.UTF_8)).getFirst();
+        var internalRow = new GitChangesSnapshot.Row(root.toString(), entry, entry.label());
+        assertEquals(internalFile.toRealPath().toString(), internalRow.editorPath().toString());
+
+        var junction = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J", "redirect", "..\\REPO")
+                .directory(root.toFile()).redirectErrorStream(true).start();
+        var output = junction.getInputStream().readAllBytes();
+        assertEquals(new String(output, StandardCharsets.UTF_8), 0, junction.waitFor());
+        var redirect = root.resolve("redirect");
+        try {
+            assertEquals(externalFile.toRealPath().toString(), redirect.resolve("new.txt").toRealPath().toString());
+            assertFalse(internalFile.toRealPath().toString().equals(externalFile.toRealPath().toString()));
+            var redirectedEntry = GitStatus.parse("? redirect/new.txt\0".getBytes(StandardCharsets.UTF_8)).getFirst();
+            var redirectedRow = new GitChangesSnapshot.Row(root.toString(), redirectedEntry, redirectedEntry.label());
+            assertThrows(GitChangesSnapshot.OutsideRootException.class, redirectedRow::editorPath);
+        } finally {
+            Files.delete(redirect);
+        }
+    }
+
     private static String text(byte[] bytes) {
         return new String(bytes, StandardCharsets.UTF_8);
     }

@@ -21,7 +21,7 @@ record GitChangesSnapshot(List<Row> rows, String message) {
             var directory = Path.of(root);
             var realRoot = directory.toRealPath();
             var target = entry.path().resolveWorkingPath(directory).toRealPath();
-            if (!target.startsWith(realRoot)) {
+            if (!GitStatus.containsRealPath(realRoot, target)) {
                 throw new OutsideRootException();
             }
             return Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) ? target : null;

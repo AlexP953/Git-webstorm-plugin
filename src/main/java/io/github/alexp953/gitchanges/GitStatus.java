@@ -1,5 +1,7 @@
 package io.github.alexp953.gitchanges;
 
+import com.intellij.openapi.util.SystemInfo;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -13,6 +15,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 
 final class GitStatus {
+    // Both paths must already be resolved with toRealPath().
+    static boolean containsRealPath(Path root, Path target) {
+        var ancestor = target;
+        while (ancestor.getNameCount() > root.getNameCount()) {
+            ancestor = ancestor.getParent();
+        }
+        // Windows Path equality ignores case even in case-sensitive directories.
+        return ancestor.equals(root) && (!SystemInfo.isWindows || ancestor.toString().equals(root.toString()));
+    }
+
     record Name(String value, String label) {
         Path resolve(Path root) {
             if (value == null) {
