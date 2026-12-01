@@ -8,14 +8,18 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 final class GitStatusQuery {
+    static final int MAX_COMPARISON_BYTES = 20 * 1024 * 1024;
     private static final Path ORIGINAL_GIT_DIRECTORY = Path.of(".git");
+    private static final Pattern OBJECT_ID = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
 
     @FunctionalInterface
     interface Runner {
@@ -36,6 +40,96 @@ final class GitStatusQuery {
     }
 
     static List<GitStatus.Entry> read(Path root, Runner runner) throws VcsException {
+        return withSnapshot(root, runner, (repo, snapshot, environment) -> {
+            var info = Files.createDirectory(snapshot.resolve("info"));
+            copyIfPresent(repo.commonDirectory().resolve("info/attributes"), info.resolve("attributes"));
+            copyIfPresent(repo.commonDirectory().resolve("info/exclude"), info.resolve("exclude"));
+            copyIfPresent(repo.gitDirectory().resolve("info/sparse-checkout"), info.resolve("sparse-checkout"));
+            copyReplacementRefs(repo.commonDirectory(), snapshot, runner);
+            // Preserve the index time so Git can detect worktree edits made in the same clock tick.
+            copyIfPresent(repo.gitDirectory().resolve("index"), snapshot.resolve("index"));
+            // Git refreshes split-index timestamps even during status. Give it private copies.
+            try (var indexes = Files.newDirectoryStream(repo.gitDirectory(), "sharedindex.*")) {
+                for (var index : indexes) {
+                    copyIfPresent(index, snapshot.resolve(index.getFileName()));
+                }
+            }
+            // A submodule's worktree is queried independently if WebStorm has configured it as a root.
+            return GitStatus.parse(runner.run(GitCommand.STATUS, snapshot, environment,
+                    "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=dirty").requireSuccess());
+        });
+    }
+
+    static GitComparison.Contents readComparison(Path root, GitComparison comparison, Runner runner)
+            throws VcsException, IOException {
+        var before = comparison.before();
+        var after = comparison.after();
+        if (after != null && after.source() == GitComparison.Source.WORKTREE) {
+            var index = before == null ? null : withSnapshot(root, runner,
+                    (repo, snapshot, environment) -> readBlob(before, runner, snapshot, environment));
+            return new GitComparison.Contents(index, readWorktree(root, after.name()));
+        }
+        if (after == null && before != null && before.source() == GitComparison.Source.INDEX) {
+            var path = before.name().resolve(root);
+            if (path != null && (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(path))) {
+                throw new IOException("The working file was restored");
+            }
+        }
+        return withSnapshot(root, runner, (repo, snapshot, environment) -> new GitComparison.Contents(
+                readBlob(before, runner, snapshot, environment), readBlob(after, runner, snapshot, environment)));
+    }
+
+    private static byte[] readWorktree(Path root, GitStatus.Name name) throws IOException {
+        var path = name.resolveWorkingPath(root);
+        var realRoot = root.toRealPath();
+        // Windows junctions can redirect directories without being symbolic links.
+        var parent = path.getParent().toRealPath();
+        if (!GitStatus.containsRealPath(realRoot, parent)) {
+            throw new IOException("The working file parent is outside the Git root");
+        }
+        var file = parent.resolve(path.getFileName());
+        if (Files.isSymbolicLink(file)) {
+            var target = Files.readSymbolicLink(file);
+            var text = target.toString();
+            if (!Path.of(text).equals(target)) {
+                throw new IOException("The symbolic link target cannot be decoded");
+            }
+            return text.getBytes(StandardCharsets.UTF_8);
+        }
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Working file is unavailable");
+        }
+        try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            var content = input.readNBytes(MAX_COMPARISON_BYTES + 1);
+            if (content.length > MAX_COMPARISON_BYTES) {
+                throw new IOException("Working file exceeds the comparison size limit");
+            }
+            return content;
+        }
+    }
+
+    private static byte[] readBlob(GitComparison.Side side, Runner runner, Path snapshot,
+                                   Map<String, String> environment) throws VcsException {
+        if (side == null) {
+            return null;
+        }
+        var objectId = side.objectId();
+        if (objectId == null || !OBJECT_ID.matcher(objectId).matches()) {
+            throw new VcsException("Invalid Git blob identifier");
+        }
+        var size = runner.run(GitCommand.CAT_FILE, snapshot, environment, "-s", objectId + "^{blob}").requireSuccess();
+        if (Long.parseLong(new String(size, StandardCharsets.US_ASCII).strip()) > MAX_COMPARISON_BYTES) {
+            throw new VcsException("Git blob exceeds the comparison size limit");
+        }
+        return runner.run(GitCommand.CAT_FILE, snapshot, environment, "blob", objectId).requireSuccess();
+    }
+
+    @FunctionalInterface
+    private interface SnapshotReader<T> {
+        T read(Repository repo, Path snapshot, Map<String, String> environment) throws IOException, VcsException;
+    }
+
+    private static <T> T withSnapshot(Path root, Runner runner, SnapshotReader<T> reader) throws VcsException {
         try {
             var repo = readRepository(root, runner);
             var config = runner.run(GitCommand.CONFIG, ORIGINAL_GIT_DIRECTORY, Map.of(), "--null", "--includes", "--list")
@@ -45,34 +139,19 @@ final class GitStatusQuery {
             try {
                 Files.write(snapshot.resolve("config"), GitStatusConfig.sanitize(config));
                 Files.writeString(snapshot.resolve("HEAD"), repo.head() + "\n");
+                // Only status copies replacement refs. Comparisons read the exact recorded object IDs.
                 Files.createDirectory(snapshot.resolve("refs"));
-                var info = Files.createDirectory(snapshot.resolve("info"));
-                copyIfPresent(repo.commonDirectory().resolve("info/attributes"), info.resolve("attributes"));
-                copyIfPresent(repo.commonDirectory().resolve("info/exclude"), info.resolve("exclude"));
-                copyIfPresent(repo.gitDirectory().resolve("info/sparse-checkout"), info.resolve("sparse-checkout"));
-                copyReplacementRefs(repo.commonDirectory(), snapshot, runner);
-                // Preserve the index time so Git can detect worktree edits made in the same clock tick.
-                copyIfPresent(repo.gitDirectory().resolve("index"), snapshot.resolve("index"));
-                // Git refreshes split-index timestamps even during status. Give it private copies.
-                try (var indexes = Files.newDirectoryStream(repo.gitDirectory(), "sharedindex.*")) {
-                    for (var index : indexes) {
-                        copyIfPresent(index, snapshot.resolve(index.getFileName()));
-                    }
-                }
-
                 var environment = Map.of(
                         "GIT_CONFIG_NOSYSTEM", "1",
                         "GIT_CONFIG_GLOBAL", Files.createFile(snapshot.resolve("global-config")).toString(),
                         "GIT_OBJECT_DIRECTORY", repo.objects().toString()
                 );
-                // A submodule's worktree is queried independently if WebStorm has configured it as a root.
-                return GitStatus.parse(runner.run(GitCommand.STATUS, snapshot, environment,
-                        "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=dirty").requireSuccess());
+                return reader.read(repo, snapshot, environment);
             } finally {
                 FileUtil.delete(snapshot.toFile());
             }
         } catch (IOException failure) {
-            throw new VcsException("Cannot prepare a read-only Git status query", failure);
+            throw new VcsException("Cannot prepare a read-only Git query", failure);
         }
     }
 
@@ -92,7 +171,7 @@ final class GitStatusQuery {
         String head = "ref: refs/heads/unborn";
         if (!unborn) {
             head = lines.getLast();
-            if (!head.matches("[0-9a-f]{40}|[0-9a-f]{64}")) {
+            if (!OBJECT_ID.matcher(head).matches()) {
                 throw new VcsException("Invalid Git repository HEAD");
             }
         }

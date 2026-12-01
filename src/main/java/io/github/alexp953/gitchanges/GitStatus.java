@@ -1,17 +1,69 @@
 package io.github.alexp953.gitchanges;
 
+import com.intellij.openapi.util.SystemInfo;
+
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 
 final class GitStatus {
-    record Entry(String path, String originalPath, char index, char worktree, boolean conflicted) {
+    // Both paths must already be resolved with toRealPath().
+    static boolean containsRealPath(Path root, Path target) {
+        var ancestor = target;
+        while (ancestor.getNameCount() > root.getNameCount()) {
+            ancestor = ancestor.getParent();
+        }
+        // Windows Path equality ignores case even in case-sensitive directories.
+        return ancestor.equals(root) && (!SystemInfo.isWindows || ancestor.toString().equals(root.toString()));
+    }
+
+    record Name(String value, String label) {
+        Path resolve(Path root) {
+            if (value == null) {
+                return null;
+            }
+            try {
+                var base = root.normalize();
+                var relative = Path.of(value);
+                var target = base.resolve(relative).normalize();
+                return !relative.isAbsolute() && target.startsWith(base) && !target.equals(base) ? target : null;
+            } catch (InvalidPathException unavailable) {
+                return null;
+            }
+        }
+
+        Path resolveWorkingPath(Path root) throws IOException {
+            var path = resolve(root);
+            if (path == null) {
+                throw new IOException("Git path cannot be resolved");
+            }
+            // Git paths cannot traverse symlinked directories within the worktree.
+            var parent = root.normalize();
+            var relative = parent.relativize(path);
+            for (int i = 0; i < relative.getNameCount() - 1; i++) {
+                parent = parent.resolve(relative.getName(i));
+                if (Files.isSymbolicLink(parent)) {
+                    throw new IOException("A Git path parent is a symbolic link");
+                }
+            }
+            return path;
+        }
+    }
+
+    record Version(String mode, String objectId) {}
+
+    record Entry(Name path, Name originalPath, char index, char worktree, boolean conflicted,
+                 Version headVersion, Version indexVersion, String worktreeMode) {
         String label() {
-            String name = originalPath == null ? path : originalPath + " → " + path;
+            String name = originalPath == null ? path.label() : originalPath.label() + " → " + path.label();
             if (conflicted) {
                 return name + " | En conflicto";
             }
@@ -66,8 +118,9 @@ final class GitStatus {
                 var path = record.substring(2);
                 // Porcelain v2 lists untracked entries after tracked entries.
                 entries.compute(path, (key, previous) -> previous == null
-                        ? new Entry(displayPath(key), null, '.', '?', false)
-                        : new Entry(previous.path(), previous.originalPath(), previous.index(), '?', previous.conflicted()));
+                        ? new Entry(decodePath(key), null, '.', '?', false, null, null, null)
+                        : new Entry(previous.path(), previous.originalPath(), previous.index(), '?', previous.conflicted(),
+                                previous.headVersion(), previous.indexVersion(), null));
                 continue;
             }
             int fields = switch (record.charAt(0)) {
@@ -80,26 +133,30 @@ final class GitStatus {
             if (parts.length != fields || parts[1].length() != 2 || parts[fields - 1].isEmpty()) {
                 throw new IllegalArgumentException("Malformed Git status fields");
             }
-            String original = null;
+            Name original = null;
             if (fields == 10) {
                 if (++i >= end || records[i].isEmpty()) {
                     throw new IllegalArgumentException("Missing original Git path");
                 }
-                original = displayPath(records[i]);
+                original = decodePath(records[i]);
             }
             var path = parts[fields - 1];
-            entries.put(path, new Entry(displayPath(path), original, parts[1].charAt(0), parts[1].charAt(1), fields == 11));
+            boolean conflicted = fields == 11;
+            entries.put(path, new Entry(decodePath(path), original, parts[1].charAt(0), parts[1].charAt(1), conflicted,
+                    conflicted ? null : new Version(parts[3], parts[6]),
+                    conflicted ? null : new Version(parts[4], parts[7]), parts[conflicted ? 6 : 5]));
         }
         return List.copyOf(entries.values());
     }
 
-    private static String displayPath(String raw) {
+    private static Name decodePath(String raw) {
         try {
             var path = StandardCharsets.UTF_8.newDecoder()
                     .decode(ByteBuffer.wrap(raw.getBytes(StandardCharsets.ISO_8859_1)));
-            return escapePath(path);
+            String value = path.toString();
+            return new Name(value, escapePath(value));
         } catch (CharacterCodingException malformedPath) {
-            return "\\x" + HexFormat.ofDelimiter("\\x").formatHex(raw.getBytes(StandardCharsets.ISO_8859_1));
+            return new Name(null, "\\x" + HexFormat.ofDelimiter("\\x").formatHex(raw.getBytes(StandardCharsets.ISO_8859_1)));
         }
     }
 
