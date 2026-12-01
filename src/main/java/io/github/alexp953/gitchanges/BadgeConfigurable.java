@@ -1,0 +1,75 @@
+package io.github.alexp953.gitchanges;
+
+import com.intellij.openapi.options.Configurable;
+import com.intellij.ui.ColorChooserService;
+import com.intellij.ui.ColorPickerListener;
+import com.intellij.util.ui.FormBuilder;
+import org.jetbrains.annotations.NotNull;
+
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JPanel;
+import java.awt.Color;
+import java.util.List;
+
+public final class BadgeConfigurable implements Configurable {
+    private static final String COLOR_LABEL = "Color de fondo";
+    // A listener makes the IDE picker offer Choose instead of copying to the clipboard.
+    private static final ColorPickerListener CHOOSE_COLOR = new ColorPickerListener() {
+        @Override
+        public void colorChanged(Color color) {}
+
+        @Override
+        public void closed(Color color) {}
+    };
+
+    private JButton colorButton;
+    private Color selectedColor;
+
+    @Override
+    public @NotNull String getDisplayName() {
+        return "Cambios de Git";
+    }
+
+    @Override
+    public @NotNull JComponent createComponent() {
+        colorButton = new JButton();
+        colorButton.addActionListener(event -> {
+            var color = ColorChooserService.getInstance().showDialog(
+                    colorButton, COLOR_LABEL, selectedColor, false, List.of(CHOOSE_COLOR));
+            if (color != null) {
+                selectColor(color);
+            }
+        });
+        reset();
+        return FormBuilder.createFormBuilder()
+                .addLabeledComponent(COLOR_LABEL, colorButton)
+                .addComponentFillVertically(new JPanel(), 0)
+                .getPanel();
+    }
+
+    @Override
+    public boolean isModified() {
+        return !BadgeSettings.getInstance().background().equals(selectedColor);
+    }
+
+    @Override
+    public void apply() {
+        BadgeSettings.getInstance().apply(selectedColor);
+    }
+
+    @Override
+    public void reset() {
+        selectColor(BadgeSettings.getInstance().background());
+    }
+
+    private void selectColor(Color color) {
+        selectedColor = new Color(color.getRGB());
+        colorButton.setText("#%06X".formatted(selectedColor.getRGB() & 0xFFFFFF));
+    }
+
+    @Override
+    public void disposeUIResources() {
+        colorButton = null;
+    }
+}

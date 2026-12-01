@@ -1,6 +1,7 @@
 package io.github.alexp953.gitchanges;
 
 import com.intellij.openapi.util.ScalableIcon;
+import com.intellij.ui.ColorUtil;
 import com.intellij.util.ui.JBUI;
 import org.jetbrains.annotations.NotNull;
 
@@ -13,17 +14,29 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 
 final class CountBadge implements ScalableIcon {
-    private static final Color BACKGROUND = new Color(0xB3261E);
     private final String text;
+    private final Color background;
+    private final Color foreground;
     private final float scale;
 
     CountBadge(int count) {
-        this(Integer.toString(count), 1f);
+        this(count, BadgeSettings.DEFAULT_BACKGROUND);
     }
 
-    private CountBadge(String text, float scale) {
+    CountBadge(int count, Color background) {
+        this(Integer.toString(count), background, contrastingText(background), 1f);
+    }
+
+    private CountBadge(String text, Color background, Color foreground, float scale) {
         this.text = text;
+        this.background = background;
+        this.foreground = foreground;
         this.scale = scale;
+    }
+
+    private static Color contrastingText(Color background) {
+        return ColorUtil.calculateContrastRatio(background, Color.BLACK) >=
+                ColorUtil.calculateContrastRatio(background, Color.WHITE) ? Color.BLACK : Color.WHITE;
     }
 
     @Override
@@ -33,7 +46,7 @@ final class CountBadge implements ScalableIcon {
 
     @Override
     public @NotNull Icon scale(float scaleFactor) {
-        return new CountBadge(text, scaleFactor);
+        return new CountBadge(text, background, foreground, scaleFactor);
     }
 
     @Override
@@ -61,9 +74,9 @@ final class CountBadge implements ScalableIcon {
             }
             int width = Math.min(size, Math.max(size * 4 / 5, metrics.stringWidth(text) + 4));
             int height = size * 4 / 5;
-            g.setColor(BACKGROUND);
+            g.setColor(background);
             g.fillRoundRect(x + (size - width) / 2, y + (size - height) / 2, width, height, height, height);
-            g.setColor(Color.WHITE);
+            g.setColor(foreground);
             g.setFont(font);
             g.drawString(text, x + (size - metrics.stringWidth(text)) / 2,
                     y + (size + metrics.getAscent() - metrics.getDescent()) / 2);
