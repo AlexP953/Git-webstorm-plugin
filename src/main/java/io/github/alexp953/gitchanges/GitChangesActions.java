@@ -22,6 +22,7 @@ import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.components.JBList;
 import com.intellij.vcsUtil.VcsUtil;
 import org.jetbrains.annotations.NotNull;
@@ -37,6 +38,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 
 final class GitChangesActions {
@@ -121,6 +123,7 @@ final class GitChangesActions {
         open.addActionListener(event -> open(row));
         menu.add(open);
         addComparison(menu, row, "Comparar cambios preparados", GitComparison.staged(row.entry()));
+        addComparison(menu, row, "Comparar cambios sin preparar", GitComparison.unstaged(row.entry()));
         menu.show(files, x, y);
     }
 
@@ -135,15 +138,24 @@ final class GitChangesActions {
         }
         var application = ApplicationManager.getApplication();
         application.executeOnPooledThread(() -> {
-            var file = Files.isRegularFile(path) ? LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path) : null;
+            var file = findWorkingFile(row);
             application.invokeLater(() -> {
                 if (file == null || !file.isValid() || file.isDirectory() || !file.toNioPath().equals(path)) {
                     warn("La copia de trabajo no está disponible.");
-                } else {
-                    FileEditorManager.getInstance(project).openFile(file, true);
+                } else if (FileEditorManager.getInstance(project).openFile(file, true).length == 0) {
+                    warn("WebStorm no puede abrir este archivo en el editor.");
                 }
             }, ModalityState.nonModal(), project.getDisposed());
         });
+    }
+
+    private static VirtualFile findWorkingFile(GitChangesSnapshot.Row row) {
+        try {
+            var path = row.entry().path().resolveWorkingPath(Path.of(row.root()));
+            return Files.isRegularFile(path) ? LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path) : null;
+        } catch (IOException unavailable) {
+            return null;
+        }
     }
 
     private void addComparison(JPopupMenu menu, GitChangesSnapshot.Row row, String title, GitComparison comparison) {
@@ -166,6 +178,9 @@ final class GitChangesActions {
                     contents = project.getService(GitChangesService.class).readComparison(row, comparison);
                 } catch (VcsException unavailable) {
                     warning = "No se pudo leer una revisión local de Git para la comparación.";
+                    return;
+                } catch (IOException unavailable) {
+                    warning = "No se pudo leer la copia de trabajo para la comparación.";
                     return;
                 }
                 indicator.checkCanceled();

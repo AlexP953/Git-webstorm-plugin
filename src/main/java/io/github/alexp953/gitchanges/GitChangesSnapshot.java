@@ -2,7 +2,6 @@ package io.github.alexp953.gitchanges;
 
 import com.intellij.openapi.vcs.VcsException;
 
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,17 +17,7 @@ record GitChangesSnapshot(List<Row> rows, String message) {
         }
 
         Path resolve(GitStatus.Name name) {
-            if (name == null || name.value() == null) {
-                return null;
-            }
-            try {
-                var base = Path.of(root).normalize();
-                var relative = Path.of(name.value());
-                var target = base.resolve(relative).normalize();
-                return !relative.isAbsolute() && target.startsWith(base) && !target.equals(base) ? target : null;
-            } catch (InvalidPathException unavailable) {
-                return null;
-            }
+            return name == null ? null : name.resolve(Path.of(root));
         }
 
         boolean sameFile(Row other) {

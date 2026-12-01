@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -59,10 +60,45 @@ final class GitStatusQuery {
         });
     }
 
-    static GitComparison.Contents readComparison(Path root, GitComparison comparison, Runner runner) throws VcsException {
+    static GitComparison.Contents readComparison(Path root, GitComparison comparison, Runner runner)
+            throws VcsException, IOException {
+        var before = comparison.before();
+        var after = comparison.after();
+        if (after != null && after.source() == GitComparison.Source.WORKTREE) {
+            var index = before == null ? null : withSnapshot(root, runner,
+                    (repo, snapshot, environment) -> readBlob(before, runner, snapshot, environment));
+            return new GitComparison.Contents(index, readWorktree(root, after.name()));
+        }
+        if (after == null && before != null && before.source() == GitComparison.Source.INDEX) {
+            var path = before.name().resolve(root);
+            if (path != null && (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(path))) {
+                throw new IOException("The working file was restored");
+            }
+        }
         return withSnapshot(root, runner, (repo, snapshot, environment) -> new GitComparison.Contents(
-                readBlob(comparison.before(), runner, snapshot, environment),
-                readBlob(comparison.after(), runner, snapshot, environment)));
+                readBlob(before, runner, snapshot, environment), readBlob(after, runner, snapshot, environment)));
+    }
+
+    private static byte[] readWorktree(Path root, GitStatus.Name name) throws IOException {
+        var file = name.resolveWorkingPath(root);
+        if (Files.isSymbolicLink(file)) {
+            var target = Files.readSymbolicLink(file);
+            var text = target.toString();
+            if (!Path.of(text).equals(target)) {
+                throw new IOException("The symbolic link target cannot be decoded");
+            }
+            return text.getBytes(StandardCharsets.UTF_8);
+        }
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Working file is unavailable");
+        }
+        try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            var content = input.readNBytes(MAX_COMPARISON_BYTES + 1);
+            if (content.length > MAX_COMPARISON_BYTES) {
+                throw new IOException("Working file exceeds the comparison size limit");
+            }
+            return content;
+        }
     }
 
     private static byte[] readBlob(GitComparison.Side side, Runner runner, Path snapshot,

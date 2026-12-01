@@ -398,6 +398,111 @@ public class GitStatusTest {
         git(root, "cat-file", "-e", object);
     }
 
+    @Test
+    public void comparesIndexAndWorktreeIndependentlyFromStagedChangesInBothRoots() throws Exception {
+        for (String rootName : List.of("first", "second")) {
+            var root = repository();
+            var path = root.resolve("tracked.txt");
+            Files.writeString(path, rootName + " index");
+            git(root, "add", "tracked.txt");
+            Files.writeString(path, rootName + " worktree");
+            var entry = status(root).getFirst();
+
+            var staged = GitStatusQuery.readComparison(root, GitComparison.staged(entry), runner(root));
+            var unstaged = GitStatusQuery.readComparison(root, GitComparison.unstaged(entry), runner(root));
+
+            assertEquals("base", text(staged.before()));
+            assertEquals(rootName + " index", text(staged.after()));
+            assertEquals(rootName + " index", text(unstaged.before()));
+            assertEquals(rootName + " worktree", text(unstaged.after()));
+        }
+    }
+
+    @Test
+    public void comparesUntrackedAdditionAndUnstagedDeletionAgainstEmptySides() throws Exception {
+        var root = repository();
+        Files.delete(root.resolve("tracked.txt"));
+        var newPath = root.resolve("untracked.txt");
+        Files.writeString(newPath, "working copy");
+        var entries = status(root);
+        var added = GitComparison.unstaged(entries.stream().filter(entry -> entry.worktree() == '?').findFirst().orElseThrow());
+        var removed = GitComparison.unstaged(entries.stream().filter(entry -> entry.worktree() == 'D').findFirst().orElseThrow());
+
+        var addition = GitStatusQuery.readComparison(root, added, (command, directory, environment, args) -> {
+            throw new AssertionError("An untracked file requires no Git command");
+        });
+        assertNull(addition.before());
+        assertEquals("working copy", text(addition.after()));
+        var deletion = GitStatusQuery.readComparison(root, removed, runner(root));
+        assertEquals("base", text(deletion.before()));
+        assertNull(deletion.after());
+        Files.writeString(root.resolve("tracked.txt"), "restored");
+        assertThrows(IOException.class, () -> GitStatusQuery.readComparison(root, removed, runner(root)));
+        Files.delete(newPath);
+        assertThrows(IOException.class, () -> GitStatusQuery.readComparison(root, added, runner(root)));
+    }
+
+    @Test
+    public void comparesAnUntrackedReplacementSeparatelyFromTheStagedDeletion() throws Exception {
+        var root = repository();
+        git(root, "rm", "tracked.txt");
+        Files.writeString(root.resolve("tracked.txt"), "replacement");
+        var entry = status(root).getFirst();
+
+        var staged = GitStatusQuery.readComparison(root, GitComparison.staged(entry), runner(root));
+        var unstaged = GitStatusQuery.readComparison(root, GitComparison.unstaged(entry), runner(root));
+
+        assertEquals("base", text(staged.before()));
+        assertNull(staged.after());
+        assertNull(unstaged.before());
+        assertEquals("replacement", text(unstaged.after()));
+    }
+
+    @Test
+    public void comparesAnUnstagedRenameUsingTheOriginalIndexPath() throws Exception {
+        var root = repository();
+        Files.move(root.resolve("tracked.txt"), root.resolve("renamed.txt"));
+        git(root, "add", "-N", "renamed.txt");
+        var rename = GitComparison.unstaged(status(root).getFirst());
+
+        assertEquals("tracked.txt", rename.before().name().value());
+        assertEquals("renamed.txt", rename.after().name().value());
+        var contents = GitStatusQuery.readComparison(root, rename, runner(root));
+        assertEquals("base", text(contents.before()));
+        assertEquals("base", text(contents.after()));
+    }
+
+    @Test
+    public void readsTheWorkingSymlinkTargetTextInsteadOfTheLinkedFile() throws Exception {
+        assumeFalse(java.io.File.separatorChar == '\\');
+        var root = repository();
+        var external = temporary.newFile("outside.txt").toPath();
+        Files.writeString(external, "external file content");
+        Files.createSymbolicLink(root.resolve("link.txt"), external);
+        var comparison = GitComparison.unstaged(status(root).getFirst());
+
+        var contents = GitStatusQuery.readComparison(root, comparison, runner(root));
+        assertEquals(external.toString(), text(contents.after()));
+    }
+
+    @Test
+    public void rejectsAWorkingPathWhoseParentBecameASymlink() throws Exception {
+        assumeFalse(java.io.File.separatorChar == '\\');
+        var root = repository();
+        var directory = Files.createDirectory(root.resolve("dir"));
+        Files.writeString(directory.resolve("new.txt"), "original");
+        var replacement = Files.createDirectory(root.resolve("replacement"));
+        Files.writeString(replacement.resolve("new.txt"), "wrong file");
+        var entry = status(root).stream().filter(item -> item.path().value().equals("dir/new.txt"))
+                .findFirst().orElseThrow();
+        var comparison = GitComparison.unstaged(entry);
+        Files.delete(directory.resolve("new.txt"));
+        Files.delete(directory);
+        Files.createSymbolicLink(directory, replacement);
+
+        assertThrows(IOException.class, () -> GitStatusQuery.readComparison(root, comparison, runner(root)));
+    }
+
     private static String text(byte[] bytes) {
         return new String(bytes, StandardCharsets.UTF_8);
     }

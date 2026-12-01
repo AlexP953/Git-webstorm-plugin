@@ -1,15 +1,50 @@
 package io.github.alexp953.gitchanges;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 
 final class GitStatus {
-    record Name(String value, String label) {}
+    record Name(String value, String label) {
+        Path resolve(Path root) {
+            if (value == null) {
+                return null;
+            }
+            try {
+                var base = root.normalize();
+                var relative = Path.of(value);
+                var target = base.resolve(relative).normalize();
+                return !relative.isAbsolute() && target.startsWith(base) && !target.equals(base) ? target : null;
+            } catch (InvalidPathException unavailable) {
+                return null;
+            }
+        }
+
+        Path resolveWorkingPath(Path root) throws IOException {
+            var path = resolve(root);
+            if (path == null) {
+                throw new IOException("Git path cannot be resolved");
+            }
+            // Git paths cannot traverse symlinked directories within the worktree.
+            var parent = root.normalize();
+            var relative = parent.relativize(path);
+            for (int i = 0; i < relative.getNameCount() - 1; i++) {
+                parent = parent.resolve(relative.getName(i));
+                if (Files.isSymbolicLink(parent)) {
+                    throw new IOException("A Git path parent is a symbolic link");
+                }
+            }
+            return path;
+        }
+    }
 
     record Entry(Name path, Name originalPath, char index, char worktree, boolean conflicted,
                  boolean worktreePresent, String headObject, String indexObject) {

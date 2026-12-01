@@ -32,6 +32,7 @@ import git4idea.config.GitVersion;
 import git4idea.repo.GitRepository;
 import git4idea.status.GitStagingAreaHolder;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -190,7 +191,8 @@ public final class GitChangesService implements Disposable {
                 .toList());
     }
 
-    GitComparison.Contents readComparison(GitChangesSnapshot.Row row, GitComparison comparison) throws VcsException {
+    GitComparison.Contents readComparison(GitChangesSnapshot.Row row, GitComparison comparison)
+            throws VcsException, IOException {
         ProgressManager.checkCanceled();
         if (!TrustedProjects.isProjectTrusted(project)) {
             throw new VcsException("Git project is not trusted");
