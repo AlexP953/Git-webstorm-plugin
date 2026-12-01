@@ -271,6 +271,6 @@ public final class GitChangesService implements Disposable {
     private void updateIcon() {
         int count = snapshot.rows().size();
         window.setIcon(count == 0 ? AllIcons.Vcs.Branch
-                : new CountBadge(count, BadgeSettings.getInstance().background()));
+                : new CountBadge(count, BadgeSettings.getInstance().appearance()));
     }
 }

@@ -12,24 +12,26 @@ import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.font.TextAttribute;
+import java.awt.font.TextLayout;
+import java.util.Map;
 
 final class CountBadge implements ScalableIcon {
+    private static final Font NUMBER_FONT = new Font(Font.SANS_SERIF, Font.BOLD, 1)
+            .deriveFont(Map.of(TextAttribute.TRACKING, 0.12f));
+
     private final String text;
-    private final Color background;
+    private final BadgeSettings.Appearance appearance;
     private final Color foreground;
     private final float scale;
 
-    CountBadge(int count) {
-        this(count, BadgeSettings.DEFAULT_BACKGROUND);
+    CountBadge(int count, BadgeSettings.Appearance appearance) {
+        this(Integer.toString(count), appearance, contrastingText(appearance.background()), 1f);
     }
 
-    CountBadge(int count, Color background) {
-        this(Integer.toString(count), background, contrastingText(background), 1f);
-    }
-
-    private CountBadge(String text, Color background, Color foreground, float scale) {
+    private CountBadge(String text, BadgeSettings.Appearance appearance, Color foreground, float scale) {
         this.text = text;
-        this.background = background;
+        this.appearance = appearance;
         this.foreground = foreground;
         this.scale = scale;
     }
@@ -46,12 +48,12 @@ final class CountBadge implements ScalableIcon {
 
     @Override
     public @NotNull Icon scale(float scaleFactor) {
-        return new CountBadge(text, background, foreground, scaleFactor);
+        return new CountBadge(text, appearance, foreground, scaleFactor);
     }
 
     @Override
     public int getIconWidth() {
-        return Math.round(JBUI.scale(20) * scale);
+        return Math.round(JBUI.scale(BadgeSettings.Size.NORMAL.units) * scale);
     }
 
     @Override
@@ -63,23 +65,35 @@ final class CountBadge implements ScalableIcon {
     public void paintIcon(Component component, Graphics graphics, int x, int y) {
         var g = (Graphics2D) graphics.create();
         try {
-            int size = getIconWidth();
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            var font = new Font(Font.SANS_SERIF, Font.BOLD, 1).deriveFont(size * 0.62f);
-            var metrics = g.getFontMetrics(font);
-            if (metrics.stringWidth(text) > size - 3) {
-                font = font.deriveFont(font.getSize2D() * (size - 3) / metrics.stringWidth(text));
-                metrics = g.getFontMetrics(font);
+            // The tool window stripe scales the icon to a standard width. Size the drawing within it.
+            int canvas = getIconWidth();
+            int size = Math.round(canvas * (float) appearance.size().units / BadgeSettings.Size.NORMAL.units);
+            int height = Math.min(canvas, size * 4 / 5);
+            if (height == 0) {
+                return;
             }
-            int width = Math.min(size, Math.max(size * 4 / 5, metrics.stringWidth(text) + 4));
-            int height = size * 4 / 5;
-            g.setColor(background);
-            g.fillRoundRect(x + (size - width) / 2, y + (size - height) / 2, width, height, height, height);
+
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+            var font = NUMBER_FONT.deriveFont(size * 0.62f);
+            var glyphs = new TextLayout(text, font, g.getFontRenderContext()).getOutline(null);
+            var ink = glyphs.getBounds2D();
+
+            // Keep the text in the center of the capsule, clear of the rounded ends.
+            double inset = canvas * 0.13;
+            double fit = Math.min(1, Math.min((canvas - 2 * inset) / ink.getWidth(),
+                    height * 0.6 / ink.getHeight()));
+            int width = Math.min(canvas, Math.max(height, (int) Math.ceil(ink.getWidth() * fit + 2 * inset)));
+            int left = x + (canvas - width) / 2;
+            int top = y + (canvas - height) / 2;
+            g.setColor(appearance.background());
+            g.fillRoundRect(left, top, width, height, height, height);
+
             g.setColor(foreground);
-            g.setFont(font);
-            g.drawString(text, x + (size - metrics.stringWidth(text)) / 2,
-                    y + (size + metrics.getAscent() - metrics.getDescent()) / 2);
+            g.translate(x + canvas / 2.0, y + canvas / 2.0);
+            g.scale(fit, fit);
+            g.translate(-ink.getCenterX(), -ink.getCenterY());
+            g.fill(glyphs);
         } finally {
             g.dispose();
         }

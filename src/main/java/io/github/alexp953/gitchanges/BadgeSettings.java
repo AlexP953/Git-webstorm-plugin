@@ -15,7 +15,7 @@ import java.awt.Color;
 @State(name = "GitChangesBadgeSettings", reloadable = false, storages = @Storage(value = "gitChangesBadge.xml",
         roamingType = RoamingType.DISABLED))
 public final class BadgeSettings implements PersistentStateComponent<BadgeSettings.Preferences> {
-    static final Color DEFAULT_BACKGROUND = new Color(0xB3261E);
+    private static final Color DEFAULT_BACKGROUND = new Color(0xB3261E);
 
     @Topic.AppLevel
     static final Topic<Listener> CHANGED = Topic.create("Git changes badge settings", Listener.class,
@@ -25,39 +25,71 @@ public final class BadgeSettings implements PersistentStateComponent<BadgeSettin
         void badgeSettingsChanged();
     }
 
-    public static final class Preferences {
-        public int backgroundRgb = DEFAULT_BACKGROUND.getRGB() & 0xFFFFFF;
+    enum Size {
+        SMALL("Pequeño", 18),
+        NORMAL("Normal", 20),
+        LARGE("Grande", 24);
+
+        private final String label;
+        final int units;
+
+        Size(String label, int units) {
+            this.label = label;
+            this.units = units;
+        }
+
+        static Size fromId(String id) {
+            for (var size : values()) {
+                if (size.name().equals(id)) {
+                    return size;
+                }
+            }
+            return NORMAL;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
     }
 
-    private volatile Color background = DEFAULT_BACKGROUND;
+    record Appearance(Color background, Size size) {}
+
+    public static final class Preferences {
+        public int backgroundRgb = DEFAULT_BACKGROUND.getRGB() & 0xFFFFFF;
+        public String size = Size.NORMAL.name();
+    }
+
+    private volatile Appearance appearance = new Appearance(DEFAULT_BACKGROUND, Size.NORMAL);
 
     static BadgeSettings getInstance() {
         return ApplicationManager.getApplication().getService(BadgeSettings.class);
     }
 
-    Color background() {
-        return background;
+    Appearance appearance() {
+        return appearance;
     }
 
-    void apply(Color color) {
+    void apply(Appearance selected) {
         var application = ApplicationManager.getApplication();
         application.assertIsDispatchThread();
-        var opaque = new Color(color.getRGB());
-        if (!background.equals(opaque)) {
-            background = opaque;
+        if (!appearance.equals(selected)) {
+            appearance = selected;
             application.getMessageBus().syncPublisher(CHANGED).badgeSettingsChanged();
         }
     }
 
     @Override
     public @NotNull Preferences getState() {
+        var current = appearance;
         var preferences = new Preferences();
-        preferences.backgroundRgb = background.getRGB() & 0xFFFFFF;
+        preferences.backgroundRgb = current.background().getRGB() & 0xFFFFFF;
+        preferences.size = current.size().name();
         return preferences;
     }
 
     @Override
     public void loadState(@NotNull Preferences preferences) {
-        background = new Color(preferences.backgroundRgb);
+        appearance = new Appearance(new Color(preferences.backgroundRgb), Size.fromId(preferences.size));
     }
 }

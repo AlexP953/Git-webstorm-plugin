@@ -1,9 +1,11 @@
 package io.github.alexp953.gitchanges;
 
 import com.intellij.openapi.options.Configurable;
+import com.intellij.openapi.ui.ComboBox;
 import com.intellij.ui.ColorChooserService;
 import com.intellij.ui.ColorPickerListener;
 import com.intellij.util.ui.FormBuilder;
+import com.intellij.util.ui.JBUI;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JButton;
@@ -25,6 +27,7 @@ public final class BadgeConfigurable implements Configurable {
 
     private JButton colorButton;
     private Color selectedColor;
+    private ComboBox<BadgeSettings.Size> sizeBox;
 
     @Override
     public @NotNull String getDisplayName() {
@@ -41,26 +44,34 @@ public final class BadgeConfigurable implements Configurable {
                 selectColor(color);
             }
         });
+        sizeBox = new ComboBox<>(BadgeSettings.Size.values(), JBUI.scale(110));
         reset();
         return FormBuilder.createFormBuilder()
                 .addLabeledComponent(COLOR_LABEL, colorButton)
+                .addLabeledComponent("Tamaño", sizeBox)
                 .addComponentFillVertically(new JPanel(), 0)
                 .getPanel();
     }
 
     @Override
     public boolean isModified() {
-        return !BadgeSettings.getInstance().background().equals(selectedColor);
+        return !BadgeSettings.getInstance().appearance().equals(selectedAppearance());
     }
 
     @Override
     public void apply() {
-        BadgeSettings.getInstance().apply(selectedColor);
+        BadgeSettings.getInstance().apply(selectedAppearance());
     }
 
     @Override
     public void reset() {
-        selectColor(BadgeSettings.getInstance().background());
+        var appearance = BadgeSettings.getInstance().appearance();
+        selectColor(appearance.background());
+        sizeBox.setSelectedItem(appearance.size());
+    }
+
+    private BadgeSettings.Appearance selectedAppearance() {
+        return new BadgeSettings.Appearance(selectedColor, sizeBox.getItemAt(sizeBox.getSelectedIndex()));
     }
 
     private void selectColor(Color color) {
@@ -71,5 +82,6 @@ public final class BadgeConfigurable implements Configurable {
     @Override
     public void disposeUIResources() {
         colorButton = null;
+        sizeBox = null;
     }
 }
