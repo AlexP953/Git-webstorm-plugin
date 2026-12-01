@@ -506,6 +506,46 @@ public class GitStatusTest {
     }
 
     @Test
+    public void rejectsAWorkingPathThroughADirectoryJunction() throws Exception {
+        assumeTrue(java.io.File.separatorChar == '\\');
+        var root = repository();
+        assumeTrue("Junction fixture requires NTFS", Files.getFileStore(root).type().equalsIgnoreCase("NTFS"));
+        var directory = Files.createDirectory(root.resolve("dir"));
+        var file = Files.writeString(directory.resolve("new.txt"), "original");
+        var comparison = GitComparison.unstaged(status(root).getFirst());
+        var outside = temporary.newFolder("outside").toPath();
+        Files.writeString(outside.resolve(file.getFileName()), "outside");
+        Files.delete(file);
+        Files.delete(directory);
+        var junction = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J", "dir", "..\\outside")
+                .directory(root.toFile()).redirectErrorStream(true).start();
+        var output = junction.getInputStream().readAllBytes();
+        assertEquals(new String(output, StandardCharsets.UTF_8), 0, junction.waitFor());
+        try {
+            assertFalse(Files.isSymbolicLink(directory));
+            assertEquals(outside.toRealPath(), directory.toRealPath());
+            var failure = assertThrows(IOException.class,
+                    () -> GitStatusQuery.readComparison(root, comparison, runner(root)));
+            assertEquals("The working file parent is outside the Git root", failure.getMessage());
+        } finally {
+            Files.delete(directory);
+        }
+    }
+
+    @Test
+    public void readsAWorkingFileUnderAnAliasedRoot() throws Exception {
+        assumeFalse(java.io.File.separatorChar == '\\');
+        var root = repository();
+        var directory = Files.createDirectory(root.resolve("dir"));
+        Files.writeString(directory.resolve("new.txt"), "working file");
+        var comparison = GitComparison.unstaged(status(root).getFirst());
+        var alias = temporary.getRoot().toPath().resolve("root-alias");
+        Files.createSymbolicLink(alias, root);
+
+        assertEquals("working file", text(GitStatusQuery.readComparison(alias, comparison, runner(alias)).after()));
+    }
+
+    @Test
     public void showsOppositeModeChangesInTheTwoComparisonsForIdenticalContents() throws Exception {
         var root = repository();
         assumeTrue(Files.getFileStore(root).supportsFileAttributeView("posix"));

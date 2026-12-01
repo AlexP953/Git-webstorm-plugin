@@ -1,5 +1,6 @@
 package io.github.alexp953.gitchanges;
 
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vcs.VcsException;
 import git4idea.commands.GitCommand;
@@ -80,7 +81,19 @@ final class GitStatusQuery {
     }
 
     private static byte[] readWorktree(Path root, GitStatus.Name name) throws IOException {
-        var file = name.resolveWorkingPath(root);
+        var path = name.resolveWorkingPath(root);
+        var realRoot = root.toRealPath();
+        // Windows junctions can redirect directories without being symbolic links.
+        var parent = path.getParent().toRealPath();
+        var ancestor = parent;
+        while (ancestor.getNameCount() > realRoot.getNameCount()) {
+            ancestor = ancestor.getParent();
+        }
+        // Windows Path equality ignores case even in case-sensitive directories.
+        if (!ancestor.equals(realRoot) || (SystemInfo.isWindows && !ancestor.toString().equals(realRoot.toString()))) {
+            throw new IOException("The working file parent is outside the Git root");
+        }
+        var file = parent.resolve(path.getFileName());
         if (Files.isSymbolicLink(file)) {
             var target = Files.readSymbolicLink(file);
             var text = target.toString();
