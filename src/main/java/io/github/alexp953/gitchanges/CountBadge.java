@@ -1,7 +1,6 @@
 package io.github.alexp953.gitchanges;
 
 import com.intellij.openapi.util.ScalableIcon;
-import com.intellij.ui.JBColor;
 import com.intellij.util.ui.JBUI;
 import org.jetbrains.annotations.NotNull;
 
@@ -14,7 +13,7 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 
 final class CountBadge implements ScalableIcon {
-    private static final JBColor BACKGROUND = new JBColor(0x245DC1, 0x3163B8);
+    private static final Color BACKGROUND = new Color(0xB3261E);
     private final String text;
     private final float scale;
 
