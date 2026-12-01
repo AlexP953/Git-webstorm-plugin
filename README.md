@@ -29,7 +29,7 @@ Abre **Cambios de Git** desde la barra izquierda de ventanas de herramientas o d
 
 - La lista incluye cambios preparados, cambios sin preparar y archivos nuevos sin seguimiento. Cada archivo cuenta una vez por repositorio.
 - Cada fila muestra la ruta relativa y el estado. Si un archivo tiene cambios preparados y sin preparar, la fila muestra ambos. En proyectos con varios repositorios Git configurados, cada fila identifica su repositorio.
-- Los archivos ignorados sin seguimiento y los cambios que solo están en commits quedan fuera del recuento.
+- La lista y la insignia excluyen los archivos sin seguimiento ignorados por Git, incluidos los de carpetas ignoradas y los que coinciden con reglas globales. También excluyen los cambios que solo están en commits.
 - El repositorio padre muestra los cambios de referencia de un submódulo. Para ver los archivos modificados dentro del submódulo, configúralo como raíz Git de WebStorm.
 - La lista y la insignia se actualizan cuando WebStorm detecta cambios en los archivos, el índice o el repositorio, o al volver al IDE desde otra aplicación.
 - La insignia se oculta si el repositorio está limpio, si el proyecto carece de repositorios Git configurados o si falla la consulta. La consulta falla si una raíz configurada deja de estar disponible o si Git necesita ejecutar un filtro o descargar un objeto.

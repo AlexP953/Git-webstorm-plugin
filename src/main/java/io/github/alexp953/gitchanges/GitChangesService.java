@@ -199,11 +199,13 @@ public final class GitChangesService implements Disposable {
     }
 
     private static final class ReadHandler extends GitBinaryHandler {
+        private final GitCommand command;
         private final Map<String, String> environment;
 
         private ReadHandler(Project project, VirtualFile root, GitCommand command, Path gitDirectory,
                             Map<String, String> environment, String... args) {
             super(project, root, command);
+            this.command = command;
             this.environment = environment;
             for (var option : GitStatusProcess.options(gitDirectory).reversed()) {
                 myCommandLine.getParametersList().prepend(option);
@@ -216,7 +218,7 @@ public final class GitChangesService implements Disposable {
 
         @Override
         protected Process startProcess() throws ExecutionException {
-            return GitStatusProcess.start(myCommandLine, environment);
+            return GitStatusProcess.start(myCommandLine, command, environment);
         }
 
         private GitStatusQuery.Result read() throws VcsException {
