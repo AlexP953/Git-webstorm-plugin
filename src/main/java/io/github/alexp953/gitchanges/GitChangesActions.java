@@ -22,6 +22,7 @@ import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VFileProperty;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.components.JBList;
 import com.intellij.vcsUtil.VcsUtil;
@@ -37,7 +38,6 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 
@@ -119,42 +119,75 @@ final class GitChangesActions {
     private void showMenu(GitChangesSnapshot.Row row, int x, int y) {
         var menu = new JPopupMenu();
         var open = new JMenuItem("Abrir archivo");
-        open.setEnabled(row.worktreePath() != null);
+        open.setEnabled(false);
         open.addActionListener(event -> open(row));
         menu.add(open);
         addComparison(menu, row, "Comparar cambios preparados", GitComparison.staged(row.entry()));
         addComparison(menu, row, "Comparar cambios sin preparar", GitComparison.unstaged(row.entry()));
         menu.show(files, x, y);
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            try {
+                var file = findWorkingFile(row);
+                if (file != null) {
+                    onUi(() -> {
+                        if (menu.isVisible() && file.isOpenable()) {
+                            open.setEnabled(true);
+                        }
+                    });
+                }
+            } catch (IOException unavailable) {
+                // The item remains disabled.
+            }
+        });
     }
 
     private void open(GitChangesSnapshot.Row row) {
         if (row == null) {
             return;
         }
-        var path = row.worktreePath();
-        if (path == null) {
-            warn("La copia de trabajo no está disponible.");
-            return;
-        }
-        var application = ApplicationManager.getApplication();
-        application.executeOnPooledThread(() -> {
-            var file = findWorkingFile(row);
-            application.invokeLater(() -> {
-                if (file == null || !file.isValid() || file.isDirectory() || !file.toNioPath().equals(path)) {
-                    warn("La copia de trabajo no está disponible.");
-                } else if (FileEditorManager.getInstance(project).openFile(file, true).length == 0) {
-                    warn("WebStorm no puede abrir este archivo en el editor.");
-                }
-            }, ModalityState.nonModal(), project.getDisposed());
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            try {
+                var file = findWorkingFile(row);
+                onUi(() -> {
+                    if (file == null || !file.isOpenable()) {
+                        warn("La copia de trabajo no está disponible.");
+                    } else if (FileEditorManager.getInstance(project).openFile(file.virtualFile(), true).length == 0) {
+                        warn("WebStorm no puede abrir este archivo en el editor.");
+                    }
+                });
+            } catch (GitChangesSnapshot.OutsideRootException outside) {
+                onUi(() -> warn("El destino del enlace está fuera de la raíz Git."));
+            } catch (IOException unavailable) {
+                onUi(() -> warn("La copia de trabajo no está disponible."));
+            }
         });
     }
 
-    private static VirtualFile findWorkingFile(GitChangesSnapshot.Row row) {
-        try {
-            var path = row.entry().path().resolveWorkingPath(Path.of(row.root()));
-            return Files.isRegularFile(path) ? LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path) : null;
-        } catch (IOException unavailable) {
+    private void onUi(Runnable operation) {
+        ApplicationManager.getApplication().invokeLater(operation, ModalityState.nonModal(), project.getDisposed());
+    }
+
+    private static WorkingFile findWorkingFile(GitChangesSnapshot.Row row) throws IOException {
+        var path = row.editorPath();
+        if (path == null) {
             return null;
+        }
+        // Open the validated target itself so retargeting the row's link cannot change the opened file.
+        var file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path);
+        return file != null && path.equals(path.toRealPath()) ? new WorkingFile(path, file) : null;
+    }
+
+    private record WorkingFile(Path path, VirtualFile virtualFile) {
+        boolean isOpenable() {
+            if (!virtualFile.isValid() || virtualFile.isDirectory() || !path.equals(virtualFile.toNioPath())) {
+                return false;
+            }
+            for (var entry = virtualFile; entry != null; entry = entry.getParent()) {
+                if (entry.is(VFileProperty.SYMLINK)) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
@@ -189,7 +222,7 @@ final class GitChangesActions {
                     request = new SimpleDiffRequest(title + " — " + row.label(),
                             diffContent(factory, row, comparison.before(), contents.before()),
                             diffContent(factory, row, comparison.after(), contents.after()),
-                            sideTitle(comparison.before()), sideTitle(comparison.after()));
+                            comparison.sideTitle(comparison.before()), comparison.sideTitle(comparison.after()));
                     request.putUserData(DiffUserDataKeys.FORCE_READ_ONLY, true);
                 } catch (IOException | IllegalArgumentException unsupported) {
                     warning = "WebStorm no puede mostrar uno de los archivos de la comparación.";
@@ -225,10 +258,6 @@ final class GitChangesActions {
             return factory.createFromBytes(project, content, type, side.name().label());
         }
         return factory.createFromBytes(project, content, VcsUtil.getFilePath(path.toFile(), false));
-    }
-
-    private static String sideTitle(GitComparison.Side side) {
-        return side == null ? "Sin archivo" : side.source().label + " · " + side.name().label();
     }
 
     private void warn(String message) {

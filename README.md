@@ -32,7 +32,7 @@ Abre **Cambios de Git** desde la barra izquierda de ventanas de herramientas o d
 - Haz clic en una fila o selecciónala y pulsa **Enter** para abrir la copia de trabajo en el editor. También puedes elegir **Abrir archivo** en el menú contextual.
 - Abre el menú contextual con el botón derecho, **Mayús+F10** o la tecla de menú contextual. **Comparar cambios preparados** compara el último commit (HEAD) con el índice. **Comparar cambios sin preparar** compara el índice con la copia de trabajo guardada.
 - Si la fila tiene ambos tipos de cambios, el menú ofrece las dos comparaciones. Un archivo sin seguimiento se compara como una adición. Para un archivo eliminado, el menú deshabilita **Abrir archivo** si falta la copia de trabajo. La comparación muestra la eliminación si la revisión anterior está disponible.
-- Las comparaciones son de solo lectura y admiten hasta 20 MiB por lado. Si falta una revisión o WebStorm no puede mostrar la comparación, aparece un aviso.
+- Las comparaciones indican los cambios de modo, como activar o quitar el permiso de ejecución. Son de solo lectura y admiten hasta 20 MiB por lado. Si falta una revisión o WebStorm no puede mostrar la comparación, aparece un aviso.
 - La lista y la insignia excluyen los archivos sin seguimiento ignorados por Git, incluidos los de carpetas ignoradas y los que coinciden con reglas globales. También excluyen los cambios que solo están en commits.
 - El repositorio padre muestra los cambios de referencia de un submódulo. Para ver los archivos modificados dentro del submódulo, configúralo como raíz Git de WebStorm.
 - La lista y la insignia se actualizan cuando WebStorm detecta cambios en los archivos, el índice o el repositorio, o al volver al IDE desde otra aplicación.

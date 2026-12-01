@@ -46,8 +46,10 @@ final class GitStatus {
         }
     }
 
+    record Version(String mode, String objectId) {}
+
     record Entry(Name path, Name originalPath, char index, char worktree, boolean conflicted,
-                 boolean worktreePresent, String headObject, String indexObject) {
+                 Version headVersion, Version indexVersion, String worktreeMode) {
         String label() {
             String name = originalPath == null ? path.label() : originalPath.label() + " → " + path.label();
             if (conflicted) {
@@ -104,9 +106,9 @@ final class GitStatus {
                 var path = record.substring(2);
                 // Porcelain v2 lists untracked entries after tracked entries.
                 entries.compute(path, (key, previous) -> previous == null
-                        ? new Entry(decodePath(key), null, '.', '?', false, true, null, null)
-                        : new Entry(previous.path(), previous.originalPath(), previous.index(), '?', previous.conflicted(), true,
-                                previous.headObject(), previous.indexObject()));
+                        ? new Entry(decodePath(key), null, '.', '?', false, null, null, null)
+                        : new Entry(previous.path(), previous.originalPath(), previous.index(), '?', previous.conflicted(),
+                                previous.headVersion(), previous.indexVersion(), null));
                 continue;
             }
             int fields = switch (record.charAt(0)) {
@@ -129,8 +131,8 @@ final class GitStatus {
             var path = parts[fields - 1];
             boolean conflicted = fields == 11;
             entries.put(path, new Entry(decodePath(path), original, parts[1].charAt(0), parts[1].charAt(1), conflicted,
-                    !parts[conflicted ? 6 : 5].equals("000000"), conflicted ? null : parts[6],
-                    conflicted ? null : parts[7]));
+                    conflicted ? null : new Version(parts[3], parts[6]),
+                    conflicted ? null : new Version(parts[4], parts[7]), parts[conflicted ? 6 : 5]));
         }
         return List.copyOf(entries.values());
     }

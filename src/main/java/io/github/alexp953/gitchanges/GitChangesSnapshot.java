@@ -2,6 +2,9 @@ package io.github.alexp953.gitchanges;
 
 import com.intellij.openapi.vcs.VcsException;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,9 +14,17 @@ record GitChangesSnapshot(List<Row> rows, String message) {
         rows = List.copyOf(rows);
     }
 
+    static final class OutsideRootException extends IOException {}
+
     record Row(String root, GitStatus.Entry entry, String label) {
-        Path worktreePath() {
-            return entry.worktreePresent() ? resolve(entry.path()) : null;
+        Path editorPath() throws IOException {
+            var directory = Path.of(root);
+            var realRoot = directory.toRealPath();
+            var target = entry.path().resolveWorkingPath(directory).toRealPath();
+            if (!target.startsWith(realRoot)) {
+                throw new OutsideRootException();
+            }
+            return Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) ? target : null;
         }
 
         Path resolve(GitStatus.Name name) {

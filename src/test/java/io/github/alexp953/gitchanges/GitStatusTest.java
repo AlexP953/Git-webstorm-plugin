@@ -11,6 +11,7 @@ import org.junit.rules.TemporaryFolder;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assume.assumeFalse;
+import static org.junit.Assume.assumeTrue;
 
 public class GitStatusTest {
     @Rule
@@ -501,6 +503,74 @@ public class GitStatusTest {
         Files.createSymbolicLink(directory, replacement);
 
         assertThrows(IOException.class, () -> GitStatusQuery.readComparison(root, comparison, runner(root)));
+    }
+
+    @Test
+    public void showsOppositeModeChangesInTheTwoComparisonsForIdenticalContents() throws Exception {
+        var root = repository();
+        assumeTrue(Files.getFileStore(root).supportsFileAttributeView("posix"));
+        git(root, "config", "core.filemode", "true");
+        git(root, "update-index", "--chmod=+x", "tracked.txt");
+        var entry = status(root).getFirst();
+
+        var staged = GitComparison.staged(entry);
+        var unstaged = GitComparison.unstaged(entry);
+        var stagedBytes = GitStatusQuery.readComparison(root, staged, runner(root));
+        var unstagedBytes = GitStatusQuery.readComparison(root, unstaged, runner(root));
+
+        assertArrayEquals(stagedBytes.before(), stagedBytes.after());
+        assertArrayEquals(unstagedBytes.before(), unstagedBytes.after());
+        assertEquals("HEAD · modo 100644 (sin ejecución) · tracked.txt", staged.sideTitle(staged.before()));
+        assertEquals("Índice · modo 100755 (ejecutable) · tracked.txt", staged.sideTitle(staged.after()));
+        assertEquals("Índice · modo 100755 (ejecutable) · tracked.txt", unstaged.sideTitle(unstaged.before()));
+        assertEquals("Copia de trabajo · modo 100644 (sin ejecución) · tracked.txt", unstaged.sideTitle(unstaged.after()));
+    }
+
+    @Test
+    public void resolvesOnlyTheExistingDestinationAfterTwoRenames() throws Exception {
+        var root = repository();
+        git(root, "mv", "tracked.txt", "intermediate.txt");
+        Files.move(root.resolve("intermediate.txt"), root.resolve("final.txt"));
+        git(root, "add", "-N", "final.txt");
+        var rows = GitChangesSnapshot.read(List.of(new GitChangesSnapshot.Repository(root.toString(),
+                () -> GitStatusQuery.read(root, runner(root))))).rows();
+        var intermediate = rows.stream().filter(row -> row.entry().path().value().equals("intermediate.txt"))
+                .findFirst().orElseThrow();
+        var destination = rows.stream().filter(row -> row.entry().path().value().equals("final.txt"))
+                .findFirst().orElseThrow();
+
+        assertEquals("100644", intermediate.entry().worktreeMode());
+        assertThrows(NoSuchFileException.class, intermediate::editorPath);
+        assertEquals(root.resolve("final.txt").toRealPath(), destination.editorPath());
+    }
+
+    @Test
+    public void editorUsesTheCurrentFileAfterADeletionIsRestored() throws Exception {
+        var root = repository();
+        var file = root.resolve("tracked.txt");
+        Files.delete(file);
+        var entry = status(root).getFirst();
+        var row = new GitChangesSnapshot.Row(root.toString(), entry, entry.label());
+        assertThrows(NoSuchFileException.class, row::editorPath);
+
+        Files.writeString(file, "restored");
+        assertEquals(file.toRealPath(), row.editorPath());
+    }
+
+    @Test
+    public void editorFollowsInternalLinksAndRejectsRetargetingOutsideTheRealRoot() throws Exception {
+        assumeFalse(java.io.File.separatorChar == '\\');
+        var root = repository();
+        var alias = temporary.getRoot().toPath().resolve("root-alias");
+        Files.createSymbolicLink(alias, root);
+        var link = Files.createSymbolicLink(root.resolve("link.txt"), Path.of("tracked.txt"));
+        var entry = status(root).getFirst();
+        var row = new GitChangesSnapshot.Row(alias.toString(), entry, entry.label());
+        assertEquals(root.resolve("tracked.txt").toRealPath(), row.editorPath());
+
+        Files.delete(link);
+        Files.createSymbolicLink(link, temporary.newFile("outside-target.txt").toPath());
+        assertThrows(GitChangesSnapshot.OutsideRootException.class, row::editorPath);
     }
 
     private static String text(byte[] bytes) {

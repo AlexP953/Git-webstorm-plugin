@@ -9,10 +9,10 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNull;
 
 public class GitChangesSnapshotTest {
-    private static final GitStatus.Entry CHANGE = new GitStatus.Entry(new GitStatus.Name("shared.txt", "shared.txt"), null, '.', 'M', false, true, null, null);
+    private static final GitStatus.Entry CHANGE = GitStatus.parse(
+            "1 .M N... 100644 100644 100644 a b shared.txt\0".getBytes(StandardCharsets.UTF_8)).getFirst();
 
     @Test
     public void identifiesTheSameRelativePathInTwoRepositories() {
@@ -25,8 +25,10 @@ public class GitChangesSnapshotTest {
                 "[/project/one] shared.txt | Trabajo: modificado",
                 "[/project/two] shared.txt | Trabajo: modificado"
         ), snapshot.rows().stream().map(GitChangesSnapshot.Row::label).toList());
-        assertEquals(Path.of("/project/one/shared.txt"), snapshot.rows().get(0).worktreePath());
-        assertEquals(Path.of("/project/two/shared.txt"), snapshot.rows().get(1).worktreePath());
+        var first = snapshot.rows().getFirst();
+        var second = snapshot.rows().getLast();
+        assertEquals(Path.of("/project/one/shared.txt"), first.resolve(first.entry().path()));
+        assertEquals(Path.of("/project/two/shared.txt"), second.resolve(second.entry().path()));
     }
 
     @Test
@@ -36,18 +38,19 @@ public class GitChangesSnapshotTest {
         var snapshot = GitChangesSnapshot.read(List.of(new GitChangesSnapshot.Repository("/project", () -> entries)));
 
         assertEquals("old.txt → new\\u0009name.txt | Índice: renombrado", snapshot.rows().getFirst().label());
+        var renamed = snapshot.rows().getFirst();
         assertEquals(File.separatorChar == '/' ? Path.of("/project/new\tname.txt") : null,
-                snapshot.rows().getFirst().worktreePath());
-        assertNull(snapshot.rows().getLast().worktreePath());
+                renamed.resolve(renamed.entry().path()));
+        assertEquals("000000", snapshot.rows().getLast().entry().worktreeMode());
     }
 
     @Test
-    public void opensTheWorkingFileWhenOnlyTheOtherSideOfAConflictDeletedIt() {
+    public void retainsTheWorkingModeWhenOnlyTheOtherSideOfAConflictDeletedTheFile() {
         var entries = GitStatus.parse(("u UD N... 100644 100644 000000 100644 a b c conflict.txt\0")
                 .getBytes(StandardCharsets.UTF_8));
         var snapshot = GitChangesSnapshot.read(List.of(new GitChangesSnapshot.Repository("/project", () -> entries)));
 
-        assertEquals(Path.of("/project/conflict.txt"), snapshot.rows().getFirst().worktreePath());
+        assertEquals("100644", snapshot.rows().getFirst().entry().worktreeMode());
     }
 
     @Test

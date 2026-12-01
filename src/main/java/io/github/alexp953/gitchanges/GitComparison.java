@@ -13,7 +13,15 @@ record GitComparison(Side before, Side after) {
         }
     }
 
-    record Side(GitStatus.Name name, Source source, String objectId) {}
+    record Side(GitStatus.Name name, Source source, GitStatus.Version version) {
+        String objectId() {
+            return version.objectId();
+        }
+
+        String mode() {
+            return version.mode();
+        }
+    }
 
     record Contents(byte[] before, byte[] after) {}
 
@@ -22,8 +30,8 @@ record GitComparison(Side before, Side after) {
         if (entry.conflicted() || status == '.') {
             return null;
         }
-        var before = status == 'A' ? null : new Side(previousName(entry, status), Source.HEAD, entry.headObject());
-        var after = status == 'D' ? null : new Side(entry.path(), Source.INDEX, entry.indexObject());
+        var before = status == 'A' ? null : new Side(previousName(entry, status), Source.HEAD, entry.headVersion());
+        var after = status == 'D' ? null : new Side(entry.path(), Source.INDEX, entry.indexVersion());
         return new GitComparison(before, after);
     }
 
@@ -33,9 +41,27 @@ record GitComparison(Side before, Side after) {
             return null;
         }
         var before = status == '?' || status == 'A' ? null
-                : new Side(previousName(entry, status), Source.INDEX, entry.indexObject());
-        var after = status == 'D' ? null : new Side(entry.path(), Source.WORKTREE, null);
+                : new Side(previousName(entry, status), Source.INDEX, entry.indexVersion());
+        var after = status == 'D' ? null
+                : new Side(entry.path(), Source.WORKTREE, new GitStatus.Version(entry.worktreeMode(), null));
         return new GitComparison(before, after);
+    }
+
+    String sideTitle(Side side) {
+        if (side == null) {
+            return "Sin archivo";
+        }
+        var source = side.source().label;
+        if (before == null || after == null || before.mode() == null || after.mode() == null
+                || before.mode().equals(after.mode())) {
+            return source + " · " + side.name().label();
+        }
+        var mode = switch (side.mode()) {
+            case "100644" -> "100644 (sin ejecución)";
+            case "100755" -> "100755 (ejecutable)";
+            default -> side.mode();
+        };
+        return source + " · modo " + mode + " · " + side.name().label();
     }
 
     private static GitStatus.Name previousName(GitStatus.Entry entry, char status) {
