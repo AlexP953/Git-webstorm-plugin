@@ -37,6 +37,8 @@ dependencies {
 }
 
 intellijPlatform {
+    // The local installer expects a distribution with a single plugin JAR.
+    buildSearchableOptions = false
     pluginConfiguration {
         ideaVersion {
             sinceBuild = '253'
