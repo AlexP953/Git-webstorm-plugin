@@ -65,6 +65,11 @@ public final class GitChangesService implements Disposable {
         projectConnection.subscribe(GitRepository.GIT_REPO_CHANGE, repository -> requestRefresh());
         projectConnection.subscribe(GitStagingAreaHolder.TOPIC, repository -> requestRefresh());
         var connection = ApplicationManager.getApplication().getMessageBus().connect(this);
+        connection.subscribe(BadgeSettings.CHANGED, () -> {
+            if (!snapshot.rows().isEmpty()) {
+                updateIcon();
+            }
+        });
         connection.subscribe(FrameStateListener.TOPIC, new FrameStateListener() {
             @Override
             public void onFrameActivated(IdeFrame frame) {
@@ -256,10 +261,16 @@ public final class GitChangesService implements Disposable {
         snapshot = result;
         int count = result.rows().size();
         if (count != previousCount) {
-            window.setIcon(count == 0 ? AllIcons.Vcs.Branch : new CountBadge(count));
+            updateIcon();
         }
         if (renderPanel != null) {
             renderPanel.accept(result);
         }
+    }
+
+    private void updateIcon() {
+        int count = snapshot.rows().size();
+        window.setIcon(count == 0 ? AllIcons.Vcs.Branch
+                : new CountBadge(count, BadgeSettings.getInstance().appearance()));
     }
 }

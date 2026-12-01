@@ -8,6 +8,8 @@
     <depends>Git4Idea</depends>
 
     <extensions defaultExtensionNs="com.intellij">
+        <applicationConfigurable parentId="tools" id="io.github.alexp953.gitchanges.BadgeConfigurable"
+                                 instance="io.github.alexp953.gitchanges.BadgeConfigurable" displayName="Cambios de Git"/>
         <toolWindow id="Cambios de Git" anchor="left" icon="AllIcons.Vcs.Branch"
                     factoryClass="io.github.alexp953.gitchanges.GitChangesToolWindow"/>
     </extensions>

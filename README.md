@@ -25,7 +25,9 @@ Si ya tienes el ZIP del plugin, abre **Settings → Plugins**, pulsa el engranaj
 
 ## Uso
 
-Abre **Cambios de Git** desde la barra izquierda de ventanas de herramientas o desde **View → Tool Windows → Cambios de Git**. La insignia muestra el total aunque el panel esté cerrado.
+Abre **Cambios de Git** desde la barra izquierda de ventanas de herramientas o desde **View → Tool Windows → Cambios de Git**. La insignia muestra el total aunque el panel esté cerrado y es roja por defecto.
+
+Para personalizar la insignia, abre **Ajustes → Herramientas → Cambios de Git** (**Settings → Tools → Cambios de Git**). Pulsa el botón de **Color de fondo** para elegir un color y selecciona **Pequeño**, **Normal** o **Grande** en **Tamaño**. Pulsa **Aplicar** para ver el cambio en la barra. WebStorm conserva ambas preferencias en el mismo perfil al reiniciar.
 
 - La lista incluye cambios preparados, cambios sin preparar y archivos nuevos sin seguimiento. Cada archivo cuenta una vez por repositorio.
 - Cada fila muestra la ruta relativa y el estado. Si un archivo tiene cambios preparados y sin preparar, la fila muestra ambos. En proyectos con varios repositorios Git configurados, cada fila identifica su repositorio.
