@@ -76,7 +76,9 @@ public final class BadgeConfigurable implements Configurable {
 
     private void selectColor(Color color) {
         selectedColor = new Color(color.getRGB());
-        colorButton.setText("#%06X".formatted(selectedColor.getRGB() & 0xFFFFFF));
+        String hex = "#%06X".formatted(selectedColor.getRGB() & 0xFFFFFF);
+        colorButton.setText(hex);
+        colorButton.getAccessibleContext().setAccessibleName(COLOR_LABEL + " " + hex);
     }
 
     @Override

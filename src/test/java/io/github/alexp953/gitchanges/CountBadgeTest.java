@@ -17,6 +17,8 @@ public class CountBadgeTest {
         assertEquals(JBUI.scale(20), badge.getIconWidth());
         assertEquals(JBUI.scale(20), badge.getIconHeight());
         var image = paint(badge);
+        var normal = new CountBadge(8, new BadgeSettings.Appearance(new Color(0xB3261E), BadgeSettings.Size.NORMAL));
+        assertEquals(paintedHeight(paint(normal)), paintedHeight(image));
         assertEquals(0xFFB3261E, image.getRGB(image.getWidth() / 2, image.getHeight() / 5));
     }
 
