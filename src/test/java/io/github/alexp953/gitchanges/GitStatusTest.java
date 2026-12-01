@@ -45,6 +45,38 @@ public class GitStatusTest {
     }
 
     @Test
+    public void excludesIgnoredDirectoriesAndHonorsNestedExceptions() throws Exception {
+        var root = repository();
+        Files.writeString(root.resolve(".gitignore"), "/generated/\n/tracked.txt\n");
+        var generated = Files.createDirectories(root.resolve("generated/deep"));
+        Files.createFile(generated.resolve("drop.txt"));
+        var module = Files.createDirectory(root.resolve("module"));
+        Files.writeString(module.resolve(".gitignore"), "*.tmp\n!keep.tmp\n");
+        Files.createFile(module.resolve("drop.tmp"));
+        Files.createFile(module.resolve("keep.tmp"));
+        Files.writeString(root.resolve("tracked.txt"), "changed");
+
+        assertEquals(List.of(".gitignore", "module/.gitignore", "module/keep.tmp", "tracked.txt"), paths(root));
+    }
+
+    @Test
+    public void honorsTheGlobalIgnoreFileFromTheGitEnvironment() throws Exception {
+        var root = repository();
+        var globalConfig = temporary.newFile("custom-global-config").toPath();
+        var globalIgnore = temporary.newFile("global.gitignore").toPath();
+        Files.writeString(globalIgnore, "/generated/\n/ignored-by-global.txt\n");
+        var environment = Map.of("GIT_CONFIG_GLOBAL", globalConfig.toString());
+        var config = gitProcess(root, environment, List.of("config", "--global", "core.excludesFile", globalIgnore.toString()));
+        assertEquals(0, config.waitFor());
+        var generated = Files.createDirectories(root.resolve("generated/deep"));
+        Files.createFile(generated.resolve("drop.txt"));
+        Files.createFile(root.resolve("ignored-by-global.txt"));
+        Files.createFile(root.resolve("keep.txt"));
+
+        assertEquals(List.of("keep.txt"), status(root, environment, () -> {}).stream().map(GitStatus.Entry::path).toList());
+    }
+
+    @Test
     public void rejectsARequiredConversionWithoutRunningItsFilter() throws Exception {
         var root = repository();
         git(root, "config", "filter.Test.Driver.clean", "echo filter-ran > filter-marker");
@@ -297,13 +329,14 @@ public class GitStatusTest {
             var commandLine = new GeneralCommandLine().withExePath("git").withWorkDirectory(root.toFile())
                     .withEnvironment("HOME", temporary.getRoot().toString())
                     .withEnvironment("XDG_CONFIG_HOME", temporary.getRoot().toString())
+                    .withEnvironment("GIT_CONFIG_GLOBAL", defaultGlobalConfig())
                     .withEnvironment(inherited)
                     .withParameters(parameters);
             try {
                 if (command == GitCommand.STATUS) {
                     beforeStatus.run();
                 }
-                var process = GitStatusProcess.start(commandLine, environment);
+                var process = GitStatusProcess.start(commandLine, command, environment);
                 var output = process.getInputStream().readAllBytes();
                 return new GitStatusQuery.Result(process.waitFor(), output);
             } catch (IOException | InterruptedException | ExecutionException failure) {
@@ -344,8 +377,12 @@ public class GitStatusTest {
                 .redirectError(ProcessBuilder.Redirect.INHERIT);
         builder.environment().keySet().removeIf(name -> name.toUpperCase(Locale.ROOT).startsWith("GIT_"));
         builder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
-        builder.environment().put("GIT_CONFIG_GLOBAL", temporary.getRoot().toPath().resolve("test-global-config").toString());
+        builder.environment().put("GIT_CONFIG_GLOBAL", defaultGlobalConfig());
         builder.environment().putAll(environment);
         return builder.start();
+    }
+
+    private String defaultGlobalConfig() {
+        return temporary.getRoot().toPath().resolve("test-global-config").toString();
     }
 }
