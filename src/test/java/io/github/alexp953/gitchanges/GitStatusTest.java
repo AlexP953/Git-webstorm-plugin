@@ -73,7 +73,7 @@ public class GitStatusTest {
         Files.createFile(root.resolve("ignored-by-global.txt"));
         Files.createFile(root.resolve("keep.txt"));
 
-        assertEquals(List.of("keep.txt"), status(root, environment, () -> {}).stream().map(GitStatus.Entry::path).toList());
+        assertEquals(List.of("keep.txt"), status(root, environment, () -> {}).stream().map(entry -> entry.path().value()).toList());
     }
 
     @Test
@@ -313,7 +313,7 @@ public class GitStatusTest {
     }
 
     private List<String> paths(Path root) throws Exception {
-        return status(root).stream().map(GitStatus.Entry::path).sorted().toList();
+        return status(root).stream().map(entry -> entry.path().value()).sorted().toList();
     }
 
     private List<GitStatus.Entry> status(Path root) throws Exception {

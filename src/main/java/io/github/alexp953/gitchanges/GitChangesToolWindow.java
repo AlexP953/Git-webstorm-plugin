@@ -23,12 +23,13 @@ public final class GitChangesToolWindow implements ToolWindowFactory {
 
     @Override
     public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
-        var files = new JBList<String>();
+        var files = new JBList<GitChangesSnapshot.Row>();
         files.getAccessibleContext().setAccessibleName("Archivos con cambios locales");
         var renderer = new DefaultListCellRenderer();
         renderer.putClientProperty("html.disable", true);
         files.setCellRenderer(renderer);
         files.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        new GitChangesActions(project, files).install();
         var message = new JBLabel("", SwingConstants.CENTER);
         message.setFocusable(true);
         var layout = new CardLayout();
@@ -36,7 +37,17 @@ public final class GitChangesToolWindow implements ToolWindowFactory {
         panel.add(new JBScrollPane(files), "files");
         panel.add(message, "message");
         project.getService(GitChangesService.class).show(snapshot -> {
-            files.setListData(snapshot.rows().toArray(String[]::new));
+            var selected = files.getSelectedValue();
+            files.setListData(snapshot.rows().toArray(GitChangesSnapshot.Row[]::new));
+            if (selected != null) {
+                for (int i = 0; i < snapshot.rows().size(); i++) {
+                    var row = snapshot.rows().get(i);
+                    if (row.sameFile(selected)) {
+                        files.setSelectedIndex(i);
+                        break;
+                    }
+                }
+            }
             if (snapshot.rows().isEmpty()) {
                 boolean restoreFocus = files.isFocusOwner();
                 layout.show(panel, "message");
