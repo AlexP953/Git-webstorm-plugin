@@ -1,5 +1,10 @@
 package io.github.alexp953.gitchanges;
 
+import com.intellij.diff.DiffContentFactory;
+import com.intellij.diff.DiffManager;
+import com.intellij.diff.contents.DiffContent;
+import com.intellij.diff.requests.SimpleDiffRequest;
+import com.intellij.diff.util.DiffUserDataKeys;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CustomShortcutSet;
 import com.intellij.openapi.actionSystem.KeyboardShortcut;
@@ -7,12 +12,18 @@ import com.intellij.openapi.actionSystem.Shortcut;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.fileTypes.FileTypeRegistry;
+import com.intellij.openapi.fileTypes.PlainTextFileType;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.ui.components.JBList;
+import com.intellij.vcsUtil.VcsUtil;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JMenuItem;
@@ -24,6 +35,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Arrays;
 
@@ -108,6 +120,7 @@ final class GitChangesActions {
         open.setEnabled(row.worktreePath() != null);
         open.addActionListener(event -> open(row));
         menu.add(open);
+        addComparison(menu, row, "Comparar cambios preparados", GitComparison.staged(row.entry()));
         menu.show(files, x, y);
     }
 
@@ -131,6 +144,76 @@ final class GitChangesActions {
                 }
             }, ModalityState.nonModal(), project.getDisposed());
         });
+    }
+
+    private void addComparison(JPopupMenu menu, GitChangesSnapshot.Row row, String title, GitComparison comparison) {
+        if (comparison != null) {
+            var item = new JMenuItem(title);
+            item.addActionListener(event -> compare(row, title, comparison));
+            menu.add(item);
+        }
+    }
+
+    private void compare(GitChangesSnapshot.Row row, String title, GitComparison comparison) {
+        new Task.Backgroundable(project, "Cargando comparación de Git", true) {
+            private SimpleDiffRequest request;
+            private String warning;
+
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                GitComparison.Contents contents;
+                try {
+                    contents = project.getService(GitChangesService.class).readComparison(row, comparison);
+                } catch (VcsException unavailable) {
+                    warning = "No se pudo leer una revisión local de Git para la comparación.";
+                    return;
+                }
+                indicator.checkCanceled();
+                try {
+                    var factory = DiffContentFactory.getInstance();
+                    request = new SimpleDiffRequest(title + " — " + row.label(),
+                            diffContent(factory, row, comparison.before(), contents.before()),
+                            diffContent(factory, row, comparison.after(), contents.after()),
+                            sideTitle(comparison.before()), sideTitle(comparison.after()));
+                    request.putUserData(DiffUserDataKeys.FORCE_READ_ONLY, true);
+                } catch (IOException | IllegalArgumentException unsupported) {
+                    warning = "WebStorm no puede mostrar uno de los archivos de la comparación.";
+                }
+            }
+
+            @Override
+            public void onSuccess() {
+                if (project.isDisposed()) {
+                    return;
+                }
+                if (request == null) {
+                    warn(warning);
+                } else {
+                    DiffManager.getInstance().showDiff(project, request);
+                }
+            }
+        }.queue();
+    }
+
+    private DiffContent diffContent(DiffContentFactory factory, GitChangesSnapshot.Row row,
+                                    GitComparison.Side side, byte[] content) throws IOException {
+        if (side == null) {
+            return factory.createEmpty();
+        }
+        var path = row.resolve(side.name());
+        if (path == null) {
+            return factory.createFromBytes(project, content, PlainTextFileType.INSTANCE, side.name().label());
+        }
+        if (!SystemInfo.isWindows && path.toString().indexOf('\\') >= 0) {
+            // The local VFS treats a literal backslash as a separator.
+            var type = FileTypeRegistry.getInstance().getFileTypeByFileName(path.getFileName().toString());
+            return factory.createFromBytes(project, content, type, side.name().label());
+        }
+        return factory.createFromBytes(project, content, VcsUtil.getFilePath(path.toFile(), false));
+    }
+
+    private static String sideTitle(GitComparison.Side side) {
+        return side == null ? "Sin archivo" : side.source().label + " · " + side.name().label();
     }
 
     private void warn(String message) {

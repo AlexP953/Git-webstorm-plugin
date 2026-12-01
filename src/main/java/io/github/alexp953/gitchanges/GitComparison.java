@@ -1,0 +1,29 @@
+package io.github.alexp953.gitchanges;
+
+record GitComparison(Side before, Side after) {
+    enum Source {
+        HEAD("HEAD"),
+        INDEX("Índice");
+
+        final String label;
+
+        Source(String label) {
+            this.label = label;
+        }
+    }
+
+    record Side(GitStatus.Name name, Source source, String objectId) {}
+
+    record Contents(byte[] before, byte[] after) {}
+
+    static GitComparison staged(GitStatus.Entry entry) {
+        char status = entry.index();
+        if (entry.conflicted() || status == '.') {
+            return null;
+        }
+        var previousName = status == 'R' || status == 'C' ? entry.originalPath() : entry.path();
+        var before = status == 'A' ? null : new Side(previousName, Source.HEAD, entry.headObject());
+        var after = status == 'D' ? null : new Side(entry.path(), Source.INDEX, entry.indexObject());
+        return new GitComparison(before, after);
+    }
+}

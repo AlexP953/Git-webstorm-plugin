@@ -184,18 +184,32 @@ public final class GitChangesService implements Disposable {
         return GitChangesSnapshot.read(requestedRoots.stream()
                 .map(path -> new GitChangesSnapshot.Repository(path, () -> {
                     ProgressManager.checkCanceled();
-                    var root = LocalFileSystem.getInstance().findFileByPath(path);
-                    if (root == null || !root.isValid() || !root.isDirectory()) {
-                        throw new VcsException("Configured Git root is unavailable");
-                    }
-                    return readRoot(root);
+                    var root = findRoot(path);
+                    return GitStatusQuery.read(root.toNioPath(), runner(root));
                 }))
                 .toList());
     }
 
-    private List<GitStatus.Entry> readRoot(VirtualFile root) throws VcsException {
-        return GitStatusQuery.read(root.toNioPath(), (command, gitDirectory, environment, args) ->
-                new ReadHandler(project, root, command, gitDirectory, environment, args).read());
+    GitComparison.Contents readComparison(GitChangesSnapshot.Row row, GitComparison comparison) throws VcsException {
+        ProgressManager.checkCanceled();
+        if (!TrustedProjects.isProjectTrusted(project)) {
+            throw new VcsException("Git project is not trusted");
+        }
+        var root = findRoot(row.root());
+        return GitStatusQuery.readComparison(root.toNioPath(), comparison, runner(root));
+    }
+
+    private static VirtualFile findRoot(String path) throws VcsException {
+        var root = LocalFileSystem.getInstance().findFileByPath(path);
+        if (root == null || !root.isValid() || !root.isDirectory()) {
+            throw new VcsException("Configured Git root is unavailable");
+        }
+        return root;
+    }
+
+    private GitStatusQuery.Runner runner(VirtualFile root) {
+        return (command, gitDirectory, environment, args) ->
+                new ReadHandler(project, root, command, gitDirectory, environment, args).read();
     }
 
     private static final class ReadHandler extends GitBinaryHandler {

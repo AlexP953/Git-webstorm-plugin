@@ -12,7 +12,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 public class GitChangesSnapshotTest {
-    private static final GitStatus.Entry CHANGE = new GitStatus.Entry(new GitStatus.Name("shared.txt", "shared.txt"), null, '.', 'M', false, true);
+    private static final GitStatus.Entry CHANGE = new GitStatus.Entry(new GitStatus.Name("shared.txt", "shared.txt"), null, '.', 'M', false, true, null, null);
 
     @Test
     public void identifiesTheSameRelativePathInTwoRepositories() {

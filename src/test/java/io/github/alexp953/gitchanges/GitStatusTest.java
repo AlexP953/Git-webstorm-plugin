@@ -18,8 +18,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assume.assumeFalse;
 
@@ -308,6 +310,98 @@ public class GitStatusTest {
         assertEquals(List.of("tracked.txt | Índice: eliminado · Trabajo: sin seguimiento"), formattedRows(root));
     }
 
+    @Test
+    public void comparesHeadAndIndexInEachRootWithoutChangingTheRepository() throws Exception {
+        for (String text : List.of("one", "two")) {
+            var root = repository();
+            var file = root.resolve("tracked.txt");
+            Files.writeString(file, text + " index");
+            git(root, "add", "tracked.txt");
+            Files.writeString(file, text + " worktree");
+            var entry = status(root).getFirst();
+            var head = git(root, "rev-parse", "HEAD");
+            var index = Files.readAllBytes(root.resolve(".git/index"));
+
+            var comparison = GitStatusQuery.readComparison(root, GitComparison.staged(entry), runner(root));
+            assertEquals("base", text(comparison.before()));
+            assertEquals(text + " index", text(comparison.after()));
+            assertEquals(text + " worktree", Files.readString(file));
+            assertArrayEquals(head, git(root, "rev-parse", "HEAD"));
+            assertArrayEquals(index, Files.readAllBytes(root.resolve(".git/index")));
+        }
+    }
+
+    @Test
+    public void comparesStagedRenameAndDeletionWithTheirHeadContent() throws Exception {
+        var root = repository();
+        git(root, "mv", "tracked.txt", "renamed.txt");
+        git(root, "rm", ".gitignore");
+        var entries = status(root);
+        var rename = GitComparison.staged(entries.stream().filter(entry -> entry.index() == 'R').findFirst().orElseThrow());
+        var deletion = GitComparison.staged(entries.stream().filter(entry -> entry.index() == 'D').findFirst().orElseThrow());
+
+        assertEquals("tracked.txt", rename.before().name().value());
+        assertEquals("renamed.txt", rename.after().name().value());
+        var renamed = GitStatusQuery.readComparison(root, rename, runner(root));
+        assertEquals("base", text(renamed.before()));
+        assertEquals("base", text(renamed.after()));
+        var deleted = GitStatusQuery.readComparison(root, deletion, runner(root));
+        assertEquals("ignored.txt\n", text(deleted.before()));
+        assertNull(deleted.after());
+    }
+
+    @Test
+    public void comparesTheFirstStagedFileAgainstAnEmptySide() throws Exception {
+        var root = temporary.newFolder().toPath();
+        git(root, "init", "--template=", "-b", "main");
+        Files.writeString(root.resolve("new.txt"), "");
+        git(root, "add", "new.txt");
+
+        var comparison = GitStatusQuery.readComparison(root, GitComparison.staged(status(root).getFirst()), runner(root));
+        assertNull(comparison.before());
+        assertEquals("", text(comparison.after()));
+    }
+
+    @Test
+    public void readsRecordedBlobIdsEvenIfAReplacementAppearsAfterRefresh() throws Exception {
+        var root = repository();
+        Files.writeString(root.resolve("tracked.txt"), "staged");
+        git(root, "add", "tracked.txt");
+        var comparison = GitComparison.staged(status(root).getFirst());
+        Files.writeString(root.resolve("tracked.txt"), "replacement");
+        String object = text(git(root, "hash-object", "-w", "tracked.txt")).strip();
+        git(root, "replace", comparison.after().objectId(), object);
+
+        var contents = GitStatusQuery.readComparison(root, comparison, runner(root));
+        assertEquals("staged", text(contents.after()));
+    }
+
+    @Test
+    public void failsComparisonsOfMissingPromisorBlobsWithoutDownloading() throws Exception {
+        var remote = repository();
+        var root = repository();
+        Files.writeString(root.resolve("tracked.txt"), "staged");
+        git(root, "add", "tracked.txt");
+        var comparison = GitComparison.staged(status(root).getFirst());
+        String object = comparison.before().objectId();
+        var objects = root.resolve(".git/objects");
+        var loose = objects.resolve(object.substring(0, 2)).resolve(object.substring(2));
+        Files.delete(loose);
+        git(root, "config", "remote.origin.url", remote.toUri().toString());
+        git(root, "config", "remote.origin.promisor", "true");
+
+        assertThrows(VcsException.class, () -> GitStatusQuery.readComparison(root, comparison, runner(root)));
+        assertFalse(Files.exists(loose));
+        try (var packs = Files.list(objects.resolve("pack"))) {
+            assertEquals(0, packs.count());
+        }
+        git(root, "cat-file", "-e", object);
+    }
+
+    private static String text(byte[] bytes) {
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
     private List<String> formattedRows(Path root) throws Exception {
         return status(root).stream().map(GitStatus.Entry::label).toList();
     }
@@ -322,7 +416,15 @@ public class GitStatusTest {
 
     private List<GitStatus.Entry> status(Path root, Map<String, String> inherited, Runnable beforeStatus)
             throws VcsException {
-        return GitStatusQuery.read(root, (command, gitDirectory, environment, args) -> {
+        return GitStatusQuery.read(root, runner(root, inherited, beforeStatus));
+    }
+
+    private GitStatusQuery.Runner runner(Path root) {
+        return runner(root, Map.of(), () -> {});
+    }
+
+    private GitStatusQuery.Runner runner(Path root, Map<String, String> inherited, Runnable beforeStatus) {
+        return (command, gitDirectory, environment, args) -> {
             var parameters = new ArrayList<>(GitStatusProcess.options(gitDirectory));
             parameters.add(command.name().toLowerCase(Locale.ROOT));
             parameters.addAll(List.of(args));
@@ -342,7 +444,7 @@ public class GitStatusTest {
             } catch (IOException | InterruptedException | ExecutionException failure) {
                 throw new AssertionError(failure);
             }
-        });
+        };
     }
 
     private Path repository() throws Exception {

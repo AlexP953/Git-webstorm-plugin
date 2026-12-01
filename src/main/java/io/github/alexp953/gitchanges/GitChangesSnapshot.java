@@ -14,12 +14,16 @@ record GitChangesSnapshot(List<Row> rows, String message) {
 
     record Row(String root, GitStatus.Entry entry, String label) {
         Path worktreePath() {
-            if (!entry.worktreePresent() || entry.path().value() == null) {
+            return entry.worktreePresent() ? resolve(entry.path()) : null;
+        }
+
+        Path resolve(GitStatus.Name name) {
+            if (name == null || name.value() == null) {
                 return null;
             }
             try {
                 var base = Path.of(root).normalize();
-                var relative = Path.of(entry.path().value());
+                var relative = Path.of(name.value());
                 var target = base.resolve(relative).normalize();
                 return !relative.isAbsolute() && target.startsWith(base) && !target.equals(base) ? target : null;
             } catch (InvalidPathException unavailable) {
